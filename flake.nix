@@ -1,10 +1,10 @@
 {
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  # This maps to https://github.com/NixOS/nixpkgs/tree/nixos-unstable
-  # The `url` option is the pattern of `github:USER_OR_ORG/REPO/BRANCH`
+  inputs.my-nixpkgs.url = "github:evictedcucumber/nixpkgs";
+  inputs.nixpkgs.follows = "my-nixpkgs/nixpkgs";
 
   outputs = {
     self,
+    my-nixpkgs,
     nixpkgs,
   }:
     with nixpkgs.lib; let
@@ -29,7 +29,11 @@
       forAllSystems = genAttrs supportedSystems;
 
       # Import nixpkgs' package set for each system.
-      nixpkgsFor = forAllSystems (system: import nixpkgs {inherit system;});
+      nixpkgsFor = forAllSystems (system:
+        import nixpkgs {
+          inherit system;
+          overlays = [my-nixpkgs.overlays.default];
+        });
     in {
       # Packwiz package
       packages = forAllSystems (system: let
