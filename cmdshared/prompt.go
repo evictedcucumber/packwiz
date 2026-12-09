@@ -16,9 +16,8 @@ var (
 	stdinFile *os.File
 )
 
-// stdin returns the reader that every prompt reads its answer from. It is shared because a reader per prompt would
-// read ahead into its own buffer and discard whatever it didn't use as a line, silently dropping piped-in answers to
-// later prompts (and failing them with EOF).
+// stdin returns the reader every prompt shares: a reader per prompt would buffer ahead and drop piped-in answers to
+// later prompts.
 func stdin() *bufio.Reader {
 	if stdinReader == nil || stdinFile != os.Stdin {
 		stdinFile = os.Stdin

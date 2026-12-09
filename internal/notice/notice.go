@@ -1,13 +1,6 @@
-// Package notice is what code that does the work of a command says as it goes: that a version was chosen although another
-// has a higher number, that a mod runs through a compatibility layer, that a lookup failed and was carried on without.
-//
-// On the command line these are printed, in the style of what they say (see package ui), as they happen. An interface that
-// has the terminal to itself, such as the TUI, can't have anything written over what it draws, so it asks for them
-// instead: Collect runs some work and returns what it said, in plain text, to be shown where the interface chooses. Code
-// that says its notices here can therefore be used by both, unchanged.
-//
-// Only what is said along the way goes through here. A command's own output, what it is for, is printed by the command;
-// the work it calls returns that to it.
+// Package notice carries what the work of a command says along the way (a warning, a failed lookup carried on past). On
+// the command line they print styled, as they happen; Collect runs work and returns them as plain text instead, for the
+// TUI. Only these asides go through here, not a command's own output.
 package notice
 
 import (
@@ -65,8 +58,8 @@ type collector struct {
 // current is the collector that notices go to, or nil if they are printed.
 var current atomic.Pointer[collector]
 
-// Collect runs work, and returns what it said instead of printing it. It is for one piece of work at a time: a notice
-// said by work that is running at the same time, elsewhere, goes to it as well.
+// Collect runs work and returns what it said instead of printing it. Not reentrant; a notice said concurrently
+// elsewhere is collected too.
 func Collect(work func()) []Notice {
 	c := &collector{}
 	previous := current.Swap(c)
@@ -77,8 +70,8 @@ func Collect(work func()) []Notice {
 	return c.notices
 }
 
-// Collecting is whether notices are being collected, which is to say that whatever is running has the terminal to itself:
-// work that would show its progress there, with a bar or the like, asks it to do without.
+// Collecting reports whether notices are being collected (the terminal isn't the work's to draw on), so work can skip
+// progress bars.
 func Collecting() bool { return current.Load() != nil }
 
 // Say says something at a level: it is printed, as a line of its own, or collected if that is what is being asked for.

@@ -69,14 +69,13 @@ func AddNonMetafileOverrides(index *core.Index, exp *zip.Writer) {
 	AddNonMetafiles(index, ZipArchive{exp}, "overrides", nil)
 }
 
-// AddNonMetafiles saves the files the index lists that aren't metadata files (config files and the like) into dir in the
-// archive ("" for its top), in the order of their paths, but for those that skip, if it isn't nil, says to leave out.
+// AddNonMetafiles saves the index's non-metadata files into dir in the archive ("" for its top), in path order, leaving
+// out those for which skip (if non-nil) returns true.
 func AddNonMetafiles(index *core.Index, exp Archive, dir string, skip func(p string) bool) {
 	for _, p := range slices.Sorted(maps.Keys(index.Files)) {
 		if index.Files[p].IsMetaFile() || (skip != nil && skip(p)) {
 			continue
 		}
-		// Read from disk, without checking hashes (assumed to have no errors)
 		if err := AddFile(exp, index.ResolveIndexPath(p), path.Join(dir, p)); err != nil {
 			notice.Errorf("%s", err.Error())
 			// TODO: exit(1)?
@@ -97,15 +96,14 @@ func AddFile(exp Archive, src, name string) error {
 	return nil
 }
 
-// AddDocOverrides saves the pack's README, licence and changelog (core.DocFiles), whichever of them are in the pack's
-// folder, into the overrides folder of the zip. The index doesn't list them, so AddNonMetafileOverrides doesn't. A pack
-// with none of them, or with a folder where one should be, is not an error: they are for the pack's author to write.
+// AddDocOverrides saves whichever of core.DocFiles exist into overrides/ in the zip (the index doesn't list them).
+// Missing ones are not an error.
 func AddDocOverrides(index *core.Index, exp *zip.Writer) {
 	AddDocs(index, ZipArchive{exp}, "overrides", nil)
 }
 
-// AddDocs is AddDocOverrides into dir in the archive ("" for its top), but for those that skip, if it isn't nil, says to
-// leave out.
+// AddDocs is AddDocOverrides into dir in the archive ("" for its top), leaving out those for which skip (if non-nil)
+// returns true.
 func AddDocs(index *core.Index, exp Archive, dir string, skip func(name string) bool) {
 	for _, name := range core.DocFiles {
 		if skip != nil && skip(name) {

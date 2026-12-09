@@ -1,11 +1,6 @@
-// Package fuzzy matches text the way fzf does, with fzf's own algorithm: what is typed only has to be found in order, not
-// together, so "sdm" finds "Sodium"; a match at the start of a word, or of consecutive characters, scores higher than one
-// scattered through it; and every word typed has to match, in any order ("sod ex" finds "Sodium Extra"). Case doesn't
-// matter, and accents are ignored.
-//
-// It uses fzf as a library rather than running the binary, so nothing has to be installed, no process starts for each key
-// that is typed, and it works wherever packwiz does. It is a leaf package, so anything can search with it: the TUI's
-// lists and the lookup of a mod by what is typed for it on the command line.
+// Package fuzzy matches text as fzf does (it uses fzf's algorithm as a library): characters need only be in order, so
+// "sdm" finds "Sodium"; every word must match, in any order ("sod ex" finds "Sodium Extra"); and case and accents are
+// ignored.
 package fuzzy
 
 import (
@@ -50,10 +45,8 @@ type Match struct {
 	Positions [][]int
 }
 
-// Match matches the query against a candidate that has more than one text, such as a name and what else it is called: each
-// word of the query has to be found in one of them, the first that has it, which can be a different one for each word. It
-// is how well they matched together, and ok is false if some word is in none. An empty query matches everything, with
-// nothing to show.
+// Match matches the query against a candidate with several texts (such as a name and a slug): each word must be found
+// in the first text that has it. ok is false if some word is in none; an empty query matches everything.
 func (q Query) Match(texts ...string) (m Match, ok bool) {
 	m.Positions = make([][]int, len(texts))
 	for _, term := range q.terms {
@@ -77,9 +70,7 @@ func (q Query) Match(texts ...string) (m Match, ok bool) {
 	return m, true
 }
 
-// matchTerm matches one word of a query, which has to be in lowercase, against text. It says how well it matches, where
-// the score is higher the better, and which characters of text it found, as indexes of its runes in order, so that they
-// can be shown. ok is false if term isn't in text.
+// matchTerm matches one lowercase word against text, returning the score and the matched rune indexes.
 func matchTerm(term []rune, text string) (score int, positions []int, ok bool) {
 	chars := util.ToChars([]byte(text))
 	result, found := algo.FuzzyMatchV2(false, true, true, &chars, term, true, nil)

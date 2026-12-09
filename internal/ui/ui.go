@@ -12,10 +12,6 @@
 //	Info     a notice, or a value worth picking out such as a version
 //	Muted    less important text: progress, file names, hints
 //	Bold     emphasis, such as the name of a mod
-//
-// Whether to colour is decided each time something is styled, for the stream it is going to: os.Stdout, which is where
-// commands print to, unless the style is for another (see Style.For), such as os.Stderr for what is printed there. See
-// Mode for when that is.
 package ui
 
 import (
@@ -39,7 +35,7 @@ const (
 	Never
 )
 
-// ParseMode reads a Mode from its name, as given to --color: "auto" (or nothing), "always" or "never".
+// ParseMode reads a Mode from its name: "auto" (or nothing), "always" or "never".
 func ParseMode(s string) (Mode, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "", "auto":
@@ -64,9 +60,7 @@ func Enabled() bool {
 	return EnabledFor(os.Stdout)
 }
 
-// EnabledFor reports whether output printed to f now would be coloured. In the mode Auto that is if f is a terminal,
-// whichever it is of the streams of a command: something that is printed to a terminal isn't coloured because of what
-// the others are, and neither is something that is piped.
+// EnabledFor reports whether output printed to f now would be coloured; in Auto mode that depends on f alone.
 func EnabledFor(f *os.File) bool {
 	switch Mode(mode.Load()) {
 	case Always:
@@ -102,8 +96,7 @@ var (
 	Info    = Style{open: "\x1b[36m"}
 )
 
-// For is the style for text that is going to f, rather than to os.Stdout: whether it is coloured depends on f, and
-// Printf and Println write to it.
+// For is the style for text going to f instead of os.Stdout: Printf and Println write to it, and colour depends on it.
 func (s Style) For(f *os.File) Style {
 	s.stream = f
 	return s
@@ -136,8 +129,8 @@ func (s Style) Println(a ...any) {
 	_, _ = fmt.Fprint(s.target(), s.paint(fmt.Sprintln(a...)))
 }
 
-// paint styles text, which may already contain styled text. Each line is styled on its own, ending before its line
-// break, so that nothing is left styled across one if the output is cut off, paged or wrapped.
+// paint styles text, which may contain styled text. Each line is styled on its own so nothing stays styled across a
+// line break.
 func (s Style) paint(text string) string {
 	if text == "" || !EnabledFor(s.target()) {
 		return text

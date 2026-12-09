@@ -1,11 +1,6 @@
-// Package cmdtest provides small helpers shared by the CLI command packages'
-// tests (cmd, settings, utils, migrate, changelog, git). Those commands hold their logic
-// directly in cobra Run closures that print via fmt.Println and exit via
-// os.Exit(1) on error, so tests invoke Run() directly in an isolated temp
-// directory and capture real stdout, rather than driving cobra's Execute().
-//
-// Output is captured through a pipe, which isn't a terminal, so it is never coloured unless a test asks for it (see
-// SetColor).
+// Package cmdtest provides helpers shared by the command packages' tests, which call Run() directly in a temp
+// directory and capture real stdout rather than driving cobra's Execute(). Output is captured through a pipe, so it is
+// plain text unless a test calls SetColor.
 package cmdtest
 
 import (
@@ -110,11 +105,8 @@ func WithoutProgress(output string) string {
 	return progressBar.ReplaceAllString(output, "")
 }
 
-// AssertColourOnlyAdds runs fn without colour and then with it, and checks that the coloured output has colour in it
-// and that taking the colour out gives the output that has none, so that the text of a command doesn't depend on
-// whether it is coloured. It returns both outputs, without the progress bar (see WithoutProgress), for further
-// checks. fn prints the same thing each time it is run, so this is for commands that don't change what they print by
-// having been run.
+// AssertColourOnlyAdds runs fn plain and coloured, checks the coloured output has colour and that ui.Strip of it equals
+// the plain output, and returns both (without the progress bar). fn must print the same each run.
 func AssertColourOnlyAdds(t *testing.T, fn func()) (plain, coloured string) {
 	t.Helper()
 	SetColor(t, ui.Never)
@@ -157,19 +149,10 @@ func SetStdin(t *testing.T, input string) {
 	})
 }
 
-// WritePackFile writes pack.toml (in the current directory - use Chdir
-// first) and points viper's "pack-file" at it for the duration of the test.
-//
-// Note: core.LoadPack merges the pack's [options] table into viper's global
-// config via viper.MergeConfigMap, which has no way to be cleanly undone
-// afterward (an override masking it back to "" would out-rank, and thus
-// permanently block, any later legitimate merge of that same key for the
-// rest of the process). Tests that round-trip a value through pack.toml's
-// [options] table (e.g. "settings release-type") should call viper.Reset()
-// themselves before writing their fixture - safe there since they always
-// re-set "pack-file" via this function immediately afterward, but not done
-// unconditionally here since it would also discard the viper.BindPFlag
-// bindings other commands (e.g. "list") rely on to read their own flags.
+// WritePackFile writes pack.toml in the current directory (use Chdir first) and points viper's "pack-file" at it for
+// the test. core.LoadPack merges [options] into viper's global config irreversibly, so a test that round-trips an
+// [options] value should call viper.Reset() before this (not done here, as it would drop the flag bindings other
+// commands rely on).
 func WritePackFile(t *testing.T, pack core.Pack) {
 	t.Helper()
 	old := viper.GetString("pack-file")

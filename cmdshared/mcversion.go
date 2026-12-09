@@ -42,7 +42,6 @@ func GetValidMCVersions() (McVersionManifest, error) {
 	if err != nil {
 		return McVersionManifest{}, err
 	}
-	// Sort by newest to oldest
 	sort.Slice(out.Versions, func(i, j int) bool {
 		return out.Versions[i].ReleaseTime.After(out.Versions[j].ReleaseTime)
 	})

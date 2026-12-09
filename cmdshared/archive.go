@@ -40,11 +40,9 @@ func (z ZipArchive) AddMode(name string, content io.Reader, mode fs.FileMode) er
 	return err
 }
 
-// DirArchive puts files in a folder on disk, replacing any that are there. Each is written to a file of its own and then
-// put in place, so a program that has the old one open (a server that has loaded a mod) keeps reading what it opened.
+// DirArchive puts files in a folder, replacing existing ones by renaming so a process holding the old file keeps it.
 type DirArchive struct {
-	Root string
-	// Added are the paths of the files that were put in it
+	Root  string
 	Added map[string]bool
 }
 
