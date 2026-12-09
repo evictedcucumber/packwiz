@@ -1,5 +1,4 @@
 let
-  # Import nixpkgs if needed
   pkgs = import <nixpkgs> {};
 in
   {
