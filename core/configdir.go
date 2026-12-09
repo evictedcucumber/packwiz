@@ -19,9 +19,7 @@ type ConfigDirResolver interface {
 	ConfigDir(*Mod) string
 }
 
-// configDir finds the folder that a pack keeps its files in, given the paths of its metadata files: the folder of the
-// first mod, in the order given, that has one. It is "" if no mod does, which leaves the pack free to keep its files
-// anywhere.
+// configDir loads the metadata files and returns ConfigDirOfMods of them.
 func configDir(metaFiles []string) (string, error) {
 	mods := make([]*Mod, len(metaFiles))
 	for i, p := range metaFiles {
@@ -34,9 +32,7 @@ func configDir(metaFiles []string) (string, error) {
 	return ConfigDirOfMods(mods), nil
 }
 
-// ConfigDirOfMods is configDir for mods already loaded, so a caller that has them (e.g. ConfigFileTree, or
-// "packwiz config relate") doesn't read the metadata files again: the folder of the first mod, in the order given,
-// that has one, or "" if no mod does.
+// ConfigDirOfMods returns the config folder of the first mod, in the order given, that has one, or "" if none does.
 func ConfigDirOfMods(mods []*Mod) string {
 	for _, mod := range mods {
 		for _, name := range slices.Sorted(maps.Keys(mod.Update)) {

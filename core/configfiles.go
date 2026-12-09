@@ -6,30 +6,27 @@ import (
 	"strings"
 )
 
-// ModConfigFiles is a mod and the config files it claims (see Mod.ConfigFiles): those that are tracked in the pack, and
-// the entries of its ConfigFiles that nothing tracked matches.
+// ModConfigFiles is a mod and the config files it claims (see Mod.ConfigFiles).
 type ModConfigFiles struct {
 	Mod *Mod
 	// Files are the paths, relative to the pack and sorted, that Mod's ConfigFiles claims and the index tracks.
 	Files []string
-	// Missing are the entries of Mod's ConfigFiles, sorted and written as they are in the mod's metadata file (so
-	// without the pack's config folder, see ConfigFileTree), that no tracked file matches: a path that isn't tracked,
-	// or a folder with no tracked file under it. It is what has to be taken out of ConfigFiles to remove the claim.
+	// Missing are the entries of Mod's ConfigFiles, sorted and as written in its metadata file, that no tracked file
+	// matches. It is what has to be taken out of ConfigFiles to remove the claim.
 	Missing []string
 }
 
-// OwnerConfigFiles is the pack as a whole, or one of its mod loaders, and the config files it claims (see
-// Pack.ConfigFiles): the same as ModConfigFiles is for a mod.
+// OwnerConfigFiles is ModConfigFiles for the pack as a whole or a mod loader (see Pack.ConfigFiles).
 type OwnerConfigFiles struct {
 	// Owner is who it is, as it is in Pack.ConfigFiles: ConfigOwnerPack, or the name of a mod loader.
 	Owner string
 	// Name is Owner as it is written for people (see Pack.ConfigOwnerName).
 	Name string
-	// Entries are all of the owner's entries in Pack.ConfigFiles, as they are written there.
+	// Entries are all of the owner's entries in Pack.ConfigFiles.
 	Entries []string
 	// Files are the paths, relative to the pack and sorted, that the owner claims and the index tracks.
 	Files []string
-	// Missing are the owner's entries, sorted and as they are written in Pack.ConfigFiles, that no tracked file matches.
+	// Missing are the owner's entries, sorted, that no tracked file matches.
 	Missing []string
 }
 
@@ -58,10 +55,9 @@ func claimsPath(entry, p string) bool {
 	return entry == p
 }
 
-// ConfigEntry turns a path relative to the pack, as the index has it, into an entry for a mod's ConfigFiles: a folder
-// (isDir) is given a trailing "/", which claims everything under it, and the pack's config folder (configDir, from
-// ConfigDirOfMods, or "" if it has none) is taken back out, so it reads the same as any other entry does. It is "" for
-// the config folder itself, which no entry can be written for.
+// ConfigEntry turns a path relative to the pack into an entry for a mod's ConfigFiles: a folder (isDir) gets a
+// trailing "/" and the pack's config folder (configDir, from ConfigDirOfMods, or "") is taken out. It is "" for the
+// config folder itself, which no entry can be written for.
 func ConfigEntry(rel string, isDir bool, configDir string) string {
 	if isDir && !strings.HasSuffix(rel, "/") {
 		rel += "/"
@@ -82,10 +78,8 @@ func EntryClaims(entry, configDir, path string) bool {
 	return claimsPath(entry, path)
 }
 
-// ClaimingEntries returns the entries, of a mod's ConfigFiles or of an owner's in Pack.ConfigFiles, that claim path, a
-// tracked path relative to the pack as the index has it: at most the one that names it and the folders it is under,
-// each once, written as they are. It is what has to be taken out for their owner to stop claiming path. configDir is the
-// pack's config folder, as for ConfigEntry.
+// ClaimingEntries returns the entries, each once, that claim path: what has to be taken out for their owner to stop
+// claiming it. configDir is the pack's config folder, as for ConfigEntry.
 func ClaimingEntries(entries []string, configDir, path string) []string {
 	var claiming []string
 	for _, entry := range entries {
@@ -119,18 +113,12 @@ func resolveClaims(entries []string, prefix string, paths []string, claimed map[
 	return files, slices.Compact(missing)
 }
 
-// ConfigFileTree builds a ConfigFileTree of the pack's tracked config-like files, by who claims each one: the pack as a
-// whole and its mod loaders (see Pack.ConfigFiles), and the mods.
+// ConfigFileTree groups the tracked config-like files by who claims each (the pack, its loaders, the mods).
 //
-// Entries are written as if the pack kept its files at the root of the game directory, as it normally does. A pack that
-// has a mod with a ConfigDirResolver (e.g. Configured Defaults) instead keeps all of its files in that mod's folder, so
-// entries are resolved against it too: "config/sodium.json" claims "configureddefaults/config/sodium.json" when
-// Configured Defaults is installed, the same as without it.
-//
-// A file that is claimed is only there if the index tracks it, so an entry that matches no tracked file is reported in
-// its owner's Missing: normally a config file that has since been deleted or renamed. It goes by the index, as
-// everything else about the pack does, so a file that was only just deleted from disk is still tracked until "packwiz
-// refresh".
+// Entries are written as if the pack kept its files at the game directory's root. With a mod that has a
+// ConfigDirResolver (e.g. Configured Defaults) they are resolved against its folder: "config/sodium.json" claims
+// "configureddefaults/config/sodium.json". An entry matching no tracked file is in its owner's Missing; it goes by the
+// index, so a file just deleted from disk is still tracked until refresh.
 func (in Index) ConfigFileTree(mods []*Mod, pack Pack) (ConfigFileTree, error) {
 	sorted := slices.Clone(mods)
 	slices.SortFunc(sorted, func(a, b *Mod) int {

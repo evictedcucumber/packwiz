@@ -11,7 +11,7 @@ import (
 func GetPackwizLocalStore() (string, error) {
 	if //goland:noinspection GoBoolExpressions
 	runtime.GOOS == "linux" {
-		// Prefer $XDG_DATA_HOME over $XDG_CACHE_HOME
+		// Honour $XDG_DATA_HOME on Linux
 		dataHome := os.Getenv("XDG_DATA_HOME")
 		if dataHome != "" {
 			return filepath.Join(dataHome, "packwiz"), nil

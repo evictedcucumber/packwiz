@@ -52,7 +52,6 @@ func LoadIndex(indexFile string) (Index, error) {
 // ParseIndex parses the contents of an index file that isn't necessarily on disk (e.g. a committed version of it).
 // The Index it returns lists its files, but has no location, so it can't resolve them to paths on disk or be written.
 func ParseIndex(data []byte) (Index, error) {
-	// Decode as indexTomlRepresentation then convert to Index
 	var rep indexTomlRepresentation
 	if _, err := toml.Decode(string(data), &rep); err != nil {
 		return Index{}, err
@@ -77,12 +76,10 @@ func (in *Index) RemoveFile(path string) error {
 }
 
 func (in *Index) updateFileHashGiven(path, format, hash string, markAsMetaFile bool) error {
-	// Remove format if equal to index hash format
 	if in.HashFormat == format {
 		format = ""
 	}
 
-	// Find in index
 	relPath, err := in.RelIndexPath(path)
 	if err != nil {
 		return err
@@ -102,9 +99,7 @@ func (in *Index) updateFile(path string) error {
 			return err
 		}
 
-		// Hash usage strategy (may change):
-		// Just use SHA256, overwrite existing hash regardless of what it is
-		// May update later to continue using the same hash that was already being used
+		// Always SHA256, overwriting whatever hash was there.
 		h, err := GetHashImpl("sha256")
 		if err != nil {
 			_ = f.Close()
@@ -121,7 +116,6 @@ func (in *Index) updateFile(path string) error {
 		hashString = h.HashToString(h.Sum(nil))
 	}
 
-	// If the file has an extension of pw.toml, mark it as a metafile
 	return in.updateFileHashGiven(path, "sha256", hashString, hasMetaExtension(path))
 }
 
@@ -139,33 +133,23 @@ func (in Index) RelIndexPath(p string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
-// ModListFile is the markdown file that `packwiz list --save` writes, unless told where to put it. It is made from
-// the pack, so it isn't distributed with it (see ignoreDefaults).
+// ModListFile is the markdown file that `packwiz list --save` writes by default.
 const ModListFile = "MODS.md"
 
-// DocFiles are the files in the pack's folder that describe the pack: its README, its licence and its release history.
-// The index leaves them out (see ignoreDefaults), as they aren't something a launcher should install or something that
-// changes the pack's version, but "packwiz modrinth export" puts whichever of them the pack has in the overrides of what
-// it exports, so they travel with it without being asked for.
+// DocFiles are the pack's README, licence and release history. The index leaves them out, but export includes them.
 var DocFiles = []string{"README.md", "LICENSE", "CHANGELOG.md"}
 
-// ServerConfigDir is the folder in the pack's folder of the files that only the server pack has, such as
-// server.properties: "packwiz modrinth export --server" puts what is in it at the top of the server pack, where it replaces
-// any file of the same path that the pack would otherwise put there. The index leaves it out (see ignoreDefaults), so
-// nothing installs it on a client.
+// ServerConfigDir holds the files only the server pack has (such as server.properties); the index leaves it out.
 const ServerConfigDir = "serverconfig"
 
-// ServerModListFile is the markdown file that "packwiz list --save --side server" writes, unless told where to put it:
-// the list of the server's mods, which the server pack has in place of ModListFile, as it is in ServerConfigDir. It is
-// a path relative to the pack's folder, with forward slashes.
+// ServerModListFile is the server's mod list that `packwiz list --save --side server` writes by default, as a
+// slash-separated path relative to the pack's folder.
 const ServerModListFile = ServerConfigDir + "/" + ModListFile
 
-// ServerPackSuffix ends the name of the zip that "packwiz modrinth export --server" writes unless told another, after the
-// pack's name. The index leaves such files out (see ignoreDefaults), as it does .mrpack files.
+// ServerPackSuffix ends the name of the zip that `export --server` writes.
 const ServerPackSuffix = "-server.zip"
 
-// BisectPackSuffix ends the name of the zip that "packwiz modrinth export --bisect" writes unless told another, after the
-// pack's name. The index leaves such files out (see ignoreDefaults), as it does server packs.
+// BisectPackSuffix ends the name of the zip that `export --bisect` writes.
 const BisectPackSuffix = "-bisect.zip"
 
 // IgnoreFile is the file in the pack's folder that lists what the index leaves out, in addition to ignoreDefaults. It is
@@ -233,8 +217,7 @@ func (in *Index) Refresh() error {
 	return in.refresh(mpb.New(), func(notice string) { fmt.Println(notice) })
 }
 
-// RefreshQuietly is Refresh without the progress bar, and with the notices it would print returned instead, as plain
-// text: for a caller that has the screen to itself (such as the TUI) and can't have anything written over it.
+// RefreshQuietly is Refresh without the progress bar, returning its notices as plain text.
 func (in *Index) RefreshQuietly() (notices []string, err error) {
 	err = in.refresh(mpb.New(mpb.WithOutput(io.Discard)), func(notice string) {
 		notices = append(notices, ui.Strip(notice))
@@ -244,10 +227,6 @@ func (in *Index) RefreshQuietly() (notices []string, err error) {
 
 // refresh is Refresh, showing its progress in progressContainer and giving notify what it has to say
 func (in *Index) refresh(progressContainer *mpb.Progress, notify func(notice string)) error {
-	// TODO: If needed, multithreaded hashing
-	// for i := 0; i < runtime.NumCPU(); i++ {}
-
-	// Is case-sensitivity a problem?
 	pathPF, _ := filepath.Abs(viper.GetString("pack-file"))
 	pathIndex, _ := filepath.Abs(in.indexFile)
 
@@ -314,15 +293,11 @@ func (in *Index) refresh(progressContainer *mpb.Progress, notify func(notice str
 
 	progress := progressContainer.AddBar(int64(len(fileList)),
 		mpb.PrependDecorators(
-			// simple name decorator
 			decor.Name("Refreshing index..."),
-			// decor.DSyncWidth bit enables column width synchronization
 			decor.Percentage(decor.WCSyncSpace),
 		),
 		mpb.AppendDecorators(
-			// replace ETA decorator with "done" message, OnComplete event
 			decor.OnComplete(
-				// ETA decorator with ewma age of 60
 				decor.EwmaETA(decor.ET_STYLE_GO, 60), "done",
 			),
 		),
@@ -338,11 +313,9 @@ func (in *Index) refresh(progressContainer *mpb.Progress, notify func(notice str
 
 		progress.Increment(time.Since(start))
 	}
-	// Close bar
 	progress.SetTotal(int64(len(fileList)), true) // If len = 0, we have to manually set complete to true
 	progressContainer.Wait()
 
-	// Check all the files exist, remove them if they don't
 	for p, file := range in.Files {
 		if !file.markedFound() {
 			delete(in.Files, p)
@@ -354,7 +327,6 @@ func (in *Index) refresh(progressContainer *mpb.Progress, notify func(notice str
 
 // Write saves the index file
 func (in Index) Write() error {
-	// Convert to indexTomlRepresentation
 	rep := indexTomlRepresentation{
 		HashFormat: in.HashFormat,
 		Files:      in.Files.toTomlRep(),
@@ -367,7 +339,6 @@ func (in Index) Write() error {
 	}
 
 	enc := toml.NewEncoder(f)
-	// Disable indentation
 	enc.Indent = ""
 	err = enc.Encode(rep)
 	if err != nil {
@@ -434,10 +405,8 @@ type ModMatch struct {
 	Score int
 }
 
-// SearchMods finds the mods that text matches fuzzily (see package fuzzy) in their name or else their slug, the best
-// match first: characters only have to be in order, several words all have to be found, and case doesn't matter. Of
-// matches that are as good the one with the shorter name is first, as fzf has it, and then the one whose file comes first,
-// so that the order is always the same. It is for when FindMod finds nothing: nothing is found by nothing.
+// SearchMods returns the mods whose name or slug fuzzily matches text, best first (ties: shorter name, then file).
+// It is for when FindMod finds nothing.
 func (in Index) SearchMods(text string) ([]ModMatch, error) {
 	query := fuzzy.Parse(text)
 	if query.Empty() {

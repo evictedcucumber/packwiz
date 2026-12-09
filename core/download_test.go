@@ -365,10 +365,7 @@ func TestCacheIndexUpdateVersionRemovesMissingFile(t *testing.T) {
 }
 
 func TestCacheIndexUpdateVersionRemovesMultipleFiles(t *testing.T) {
-	// Regression test for the removeIndices misalignment bug (see
-	// TestRemoveIndicesMultiple): removing more than one broken v1 entry in a
-	// single updateVersion() pass used to leave the per-format hash lists
-	// misaligned with each other.
+	// updateVersion must keep the per-format hash lists aligned when it removes more than one broken entry.
 	cachePath := t.TempDir()
 
 	validContent := []byte("valid cached content 3")
@@ -409,11 +406,7 @@ func TestCacheIndexUpdateVersionRemovesMultipleFiles(t *testing.T) {
 }
 
 func TestCacheIndexHandleRemoveKeepsSparseFormatsAligned(t *testing.T) {
-	// Regression test: Remove() previously only deleted the index entry from
-	// hash-format lists present in the handle's own Hashes map, silently
-	// skipping any format whose value happened to be empty/absent at that
-	// index - even if that format's list had real data at later indices,
-	// which then ended up misaligned with the other (shortened) lists.
+	// Remove must shorten every format's list, including one with no value at this index.
 	c := CacheIndex{Hashes: map[string][]string{
 		"sha256":  {"h0", "h1", "h2"},
 		"murmur2": {"", "", "m2"}, // no murmur2 data recorded for index 0 or 1
@@ -447,11 +440,7 @@ func TestRemoveIndices(t *testing.T) {
 }
 
 func TestRemoveIndicesMultiple(t *testing.T) {
-	// Regression test: removeIndices previously compared the write-position
-	// counter against the target indices instead of the read position, so it
-	// misaligned and failed to remove every intended entry once more than one
-	// index needed removing (removing [1,3] from a 4-element list used to
-	// yield ["a","c","d"] instead of ["a","c"]).
+	// removeIndices removes every listed index (e.g. [1,3] from a 4-element list gives ["a","c"]).
 	got := removeIndices([]string{"a", "b", "c", "d"}, []int{1, 3})
 	want := []string{"a", "c"}
 	if len(got) != len(want) {
@@ -606,13 +595,8 @@ func TestTeeHashesNoPreferredHash(t *testing.T) {
 	}
 }
 
-// TestCreateDownloadSessionConcurrentDownloads exercises StartDownloads()'s
-// worker-pool concurrency: many independent downloads in parallel, plus two
-// mods that happen to share identical content/hash, downloaded at the same
-// time. The shared-hash pair specifically exercises the lock ordering in
-// downloadNewFile (NewHandleFromHashes + UpdateIndex must happen atomically)
-// that prevents two goroutines from both deciding they're new and racing to
-// os.Rename into the same cache destination. Run with -race to be meaningful.
+// TestCreateDownloadSessionConcurrentDownloads runs many parallel downloads, plus two mods with identical
+// content that must not race into the same cache file. Meaningful with -race.
 func TestCreateDownloadSessionConcurrentDownloads(t *testing.T) {
 	httpmock.Activate(t)
 

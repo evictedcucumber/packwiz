@@ -10,7 +10,7 @@ import (
 	"github.com/jarcoal/httpmock"
 )
 
-// For reproducability, we store a list of sample xml files for various endpoints
+// For reproducibility, we store a list of sample xml files for various endpoints
 // these have been edited slightly to cut down on the number of entries, but are
 // otherwise taken from the endpoints themselves
 

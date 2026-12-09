@@ -60,7 +60,6 @@ func (i *indexFileMultipleAlias) updateHash(hash string, format string) {
 	}
 }
 
-// (indexFileMultipleAlias == map[string]indexFile)
 func (i *indexFileMultipleAlias) markFound() {
 	for k, v := range *i {
 		v.markFound()
@@ -93,14 +92,11 @@ func (i *indexFileMultipleAlias) IsMetaFile() bool {
 // This also sets metafile if markAsMetaFile is set
 // This updates all existing aliassed variants of a file, but doesn't create new ones
 func (f *IndexFiles) updateFileEntry(path string, format string, hash string, markAsMetaFile bool) {
-	// Ensure map is non-nil
 	if *f == nil {
 		*f = make(IndexFiles)
 	}
-	// Fetch existing entry
 	file, found := (*f)[path]
 	if found {
-		// Exists: update hash/format/metafile
 		file.markFound()
 		file.updateHash(hash, format)
 		if markAsMetaFile {
@@ -108,7 +104,6 @@ func (f *IndexFiles) updateFileEntry(path string, format string, hash string, ma
 		}
 		// (don't do anything if markAsMetaFile is false - don't reset metafile status of existing metafiles)
 	} else {
-		// Doesn't exist: create new file data
 		newFile := indexFile{
 			File:       path,
 			Hash:       hash,
@@ -122,12 +117,10 @@ func (f *IndexFiles) updateFileEntry(path string, format string, hash string, ma
 
 type indexFilesTomlRepresentation []indexFile
 
-// toMemoryRep converts the TOML representation of IndexFiles to that used in memory
-// These silly converter functions are necessary because the TOML libraries don't support custom non-primitive serializers
+// toMemoryRep converts the TOML representation of IndexFiles to that used in memory.
+// The TOML libraries can't serialise IndexFiles directly, hence the converters.
 func (rep indexFilesTomlRepresentation) toMemoryRep() IndexFiles {
 	out := make(IndexFiles)
-
-	// Add entries to map
 	for _, v := range rep {
 		v := v // Narrow scope of loop variable
 		v.File = path.Clean(v.File)
@@ -138,19 +131,15 @@ func (rep indexFilesTomlRepresentation) toMemoryRep() IndexFiles {
 		}
 		if existing, ok := out[v.File]; ok {
 			if existingFile, ok := existing.(*indexFile); ok {
-				// Is this the same as the existing file?
 				if v.Alias == existingFile.Alias {
-					// Yes: overwrite
 					out[v.File] = &v
 				} else {
-					// No: convert to new map
 					m := make(indexFileMultipleAlias)
 					m[existingFile.Alias] = *existingFile
 					m[v.Alias] = v
 					out[v.File] = &m
 				}
 			} else if existingMap, ok := existing.(*indexFileMultipleAlias); ok {
-				// Add to alias map
 				(*existingMap)[v.Alias] = v
 			} else {
 				panic("Unknown type in IndexFiles")
@@ -164,9 +153,7 @@ func (rep indexFilesTomlRepresentation) toMemoryRep() IndexFiles {
 }
 
 // toTomlRep converts the in-memory representation of IndexFiles to that used in TOML
-// These silly converter functions are necessary because the TOML libraries don't support custom non-primitive serializers
 func (f *IndexFiles) toTomlRep() indexFilesTomlRepresentation {
-	// Turn internal representation into TOML representation
 	rep := make(indexFilesTomlRepresentation, 0, len(*f))
 	for _, v := range *f {
 		if file, ok := v.(*indexFile); ok {

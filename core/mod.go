@@ -14,7 +14,7 @@ import (
 
 // Mod stores metadata about a mod. This is written to a TOML file for each mod.
 type Mod struct {
-	metaFile string // The file for the metadata file, used as an ID
+	metaFile string // path of the metadata file, which also identifies the mod
 	Name     string `toml:"name"`
 	FileName string `toml:"filename"`
 	// Version is the human-readable version of the installed file (e.g. "0.5.8+mc1.21"), as reported by its source.
@@ -34,31 +34,17 @@ type Mod struct {
 	// also uses it to put a server-only mod on both sides when a mod on the client requires it.
 	Dependencies []ModDependency `toml:"dependencies,omitempty"`
 
-	// AddedAsDependency marks this mod as having been added because another mod depends on it,
-	// rather than being a main mod the user explicitly wanted. This is metadata for
-	// reporting/cross-referencing purposes only; it does not affect how the mod is installed or updated.
+	// AddedAsDependency marks a mod added only because another mod needs it. It is informational and doesn't affect install or update.
 	AddedAsDependency bool `toml:"added-as-dependency,omitempty"`
 
-	// ConfigFiles lists the paths, relative to the pack and written with forward slashes, of the config files this
-	// mod owns. An entry ending in "/" claims everything under that folder; any other entry claims only that exact
-	// path. It is nil for a mod nothing has ever recorded config files for (as every mod was before this field
-	// existed), distinct from an empty-but-present list, which is what "packwiz mr add" and "packwiz fix" give a
-	// mod so its file shows config-files is there to fill in; "packwiz config relate" appends to it. A config file
-	// nothing claims - e.g. left behind by a mod that has since been removed - can be reported by "packwiz config
-	// list --state invalid" and "packwiz validate", and so can an entry that matches no file in the pack, e.g. for
-	// a config file that has since been deleted (--state missing), which "packwiz fix" takes out.
-	//
-	// Entries are written as if the pack kept its files at the root of the game directory, as it normally does: for
-	// a pack that instead keeps them all in a mod's own folder (see ConfigDirResolver, e.g. Configured Defaults),
-	// Index.ConfigFileTree resolves entries against that folder too, so they don't need rewriting either way.
-	//
-	// This is a pointer so that an empty list can still be written as "config-files = []" (encoding/toml's omitempty
-	// treats a nil and an empty slice the same, but only a nil pointer): Write only omits the key for a mod nothing
-	// has ever touched this for.
+	// ConfigFiles lists the config files this mod owns, as paths relative to the pack with forward slashes.
+	// An entry ending in "/" claims everything under it. nil means none were ever recorded; an empty list is
+	// kept so the file shows the field to fill in. It is a pointer so the empty list is still written as
+	// "config-files = []".
 	ConfigFiles *[]string `toml:"config-files,omitempty"`
 }
 
-// ConfigEntries are the entries of m's ConfigFiles, none if it has none.
+// ConfigEntries returns ConfigFiles, or nil if it is unset.
 func (m *Mod) ConfigEntries() []string {
 	if m.ConfigFiles == nil {
 		return nil
@@ -105,6 +91,7 @@ type ModDependency struct {
 }
 
 const (
+	// ModeURL downloads the file from ModDownload.URL.
 	ModeURL string = "url"
 )
 
@@ -113,7 +100,7 @@ type ModDownload struct {
 	URL        string `toml:"url,omitempty"`
 	HashFormat string `toml:"hash-format"`
 	Hash       string `toml:"hash"`
-	// Mode defaults to modeURL (i.e. use URL when omitted or empty)
+	// Mode defaults to ModeURL (i.e. use URL when omitted or empty)
 	Mode string `toml:"mode,omitempty"`
 }
 
@@ -154,7 +141,7 @@ func DecodeMod(data []byte) (Mod, error) {
 		return Mod{}, err
 	}
 	mod.updateData = make(map[string]interface{})
-	// Horrible reflection library to convert map[string]interface to proper struct
+	// Parse each updater's data with its own Updater
 	for k, v := range mod.Update {
 		updater, ok := Updaters[k]
 		if ok {
@@ -198,7 +185,6 @@ func (m Mod) Write() (string, string, error) {
 	w := io.MultiWriter(h, f)
 
 	enc := toml.NewEncoder(w)
-	// Disable indentation
 	enc.Indent = ""
 	err = enc.Encode(m)
 	hashString := h.HashToString(h.Sum(nil))
@@ -224,7 +210,7 @@ func (m Mod) DisplayVersion() string {
 	return m.FileName
 }
 
-// GetFilePath is a clumsy hack that I made because Mod already stores it's path anyway
+// GetFilePath returns the path of the mod's metadata file.
 func (m Mod) GetFilePath() string {
 	return m.metaFile
 }

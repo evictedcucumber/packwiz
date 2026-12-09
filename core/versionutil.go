@@ -48,8 +48,7 @@ var modLoadersList = []ModLoaderComponent{
 	},
 }
 
-// A map containing information about all supported modloaders.
-// Can be indexed by the [ModLoaderComponent]'s name, which serves as an identifier.
+// ModLoaders maps a ModLoaderComponent's Name to it.
 var ModLoaders = createModloaderMap(modLoadersList)
 
 func createModloaderMap(input []ModLoaderComponent) map[string]ModLoaderComponent {
@@ -86,7 +85,7 @@ func MakeQuery(loader ModLoaderComponent, mcVersion string) VersionListQuery {
 	}
 }
 
-// Queries the versions of a modloader
+// DoQuery returns the versions of a modloader.
 func DoQuery(q VersionListQuery) (*ModLoaderVersions, error) {
 	return q.Loader.VersionListGetter(q)
 }
@@ -111,7 +110,7 @@ func fetchForgeStyle(q VersionListQuery, url string) (*ModLoaderVersions, error)
 }
 
 func fetchNeoForgeStyle(q VersionListQuery, url string) (*ModLoaderVersions, error) {
-	// NeoForge style, for mc versions above 26.1:
+	// NeoForge style, for mc versions from 26.1:
 	// If minecraft versions are in the form of year.major.minor-(pre-release),
 	// then neoforge versions are in the form of year.major.minor.x(nf-pre-release)+(pre-release)
 	// Eg, for minecraft 26.1-snapshot-6, neoforge has versions 26.1.0.0-alpha.9+snapshot-6 and 26.1.0.0-alpha.10+snapshot-6
@@ -146,7 +145,7 @@ func fetchNeoForgeStyle(q VersionListQuery, url string) (*ModLoaderVersions, err
 }
 
 func fetchOldNeoForgeStyle(q VersionListQuery, url string) (*ModLoaderVersions, error) {
-	// NeoForge style, for mc versions below 1.21.11:
+	// NeoForge style, for mc versions up to 1.21.11:
 	// If minecraft versions are in the form of 1.a.b, then neoforge versions are in the form of a.b.x
 	// Eg, for minecraft 1.20.6, neoforge version 20.6.2 and 20.6.83-beta would both be valid versions
 	// for minecraft 1.20.2, neoforge version 20.2.23-beta
@@ -174,9 +173,8 @@ func fetchOldNeoForgeStyle(q VersionListQuery, url string) (*ModLoaderVersions, 
 	})
 }
 
-// Retrieves all versions through maven metadata, and then processes the using the provided `filterMap` function.
-// When `filterMap` returns a string, the version will be renamed to the provided string. If `nil` is returned, the
-// version is marked as invalid and will not be considered in the result.
+// fetchMavenWithFilterMap reads a maven's metadata and keeps the versions filterMap accepts, renamed to the string
+// it returns. A nil result drops the version.
 func fetchMavenWithFilterMap(q VersionListQuery, url string, filterMap func(version string) *string) (*ModLoaderVersions, error) {
 	res, err := GetWithUA(url, "application/xml")
 	if err != nil {
@@ -224,13 +222,8 @@ func fetchForNeoForge(q VersionListQuery) (*ModLoaderVersions, error) {
 	if q.McVersion == "1.20.1" {
 		return fetchForgeStyle(q, "https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml")
 	} else {
-		// Mojang changed versioning schemes between 1.21.11 and 26.1
-		// The old versioning scheme was 1.major.minor, which changed to year.major(.patch)
-		// With snapshot releases for 26.1 being eg 26.1-snapshot.1
-
-		// NeoForge's versioning scheme changed with that. Luckily all versions using the old versioning
-		// scheme start with "1.". Well, some things don't (alpha versions, snapshot versions, etc) but NeoForge
-		// doesn't support any of those either way.
+		// Mojang's scheme changed after 1.21.11 (1.major.minor to year.major), and NeoForge's with it.
+		// Old-scheme mc versions all start with "1.".
 		if strings.HasPrefix(q.McVersion, "1.") {
 			return fetchOldNeoForgeStyle(q, "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml")
 		} else {

@@ -7,8 +7,7 @@ var Updaters = make(map[string]Updater)
 
 // Updater is used to process updates on mods
 type Updater interface {
-	// ParseUpdate takes an unparsed interface{} (as a map[string]interface{}), and returns an Updater for a mod file.
-	// This can be done using the mapstructure library or your own parsing methods.
+	// ParseUpdate parses a mod's raw update table (a map[string]interface{}) into the updater's own data, retrievable with Mod.GetParsedUpdateData.
 	ParseUpdate(map[string]interface{}) (interface{}, error)
 	// CheckUpdate checks whether there is an update for each of the mods in the given slice,
 	// called for all of the mods that this updater handles

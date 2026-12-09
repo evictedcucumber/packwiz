@@ -20,7 +20,7 @@ type Pack struct {
 	Description string `toml:"description,omitempty"`
 	PackFormat  string `toml:"pack-format"`
 	Index       struct {
-		// Path is stored in forward slash format relative to pack.toml
+		// File is stored in forward slash format relative to pack.toml
 		File       string `toml:"file"`
 		HashFormat string `toml:"hash-format"`
 		Hash       string `toml:"hash,omitempty"`
@@ -29,11 +29,8 @@ type Pack struct {
 	Export   map[string]map[string]interface{} `toml:"export"`
 	Options  map[string]interface{}            `toml:"options"`
 
-	// ConfigFiles lists the config files that no mod owns, by who owns them: ConfigOwnerPack for the pack as a whole
-	// (options.txt, say), or the name of a mod loader the pack has, as it is in Versions, for the loader's own
-	// (neoforge's config/neoforge-common.toml). What a mod owns is in its own metadata file (see Mod.ConfigFiles); the
-	// entries are written the same way, a path or a path ending in "/" to claim everything under it, and "packwiz
-	// config relate" adds to them. An owner with nothing to claim is left out, rather than kept with an empty list.
+	// ConfigFiles lists the config files no mod owns, keyed by ConfigOwnerPack or a loader name as in Versions.
+	// Entries are written as in Mod.ConfigFiles. An owner with no entries is left out.
 	ConfigFiles map[string][]string `toml:"config-files,omitempty"`
 }
 
@@ -95,12 +92,10 @@ func (pack *Pack) UnclaimConfigFile(owner, path string) bool {
 	return true
 }
 
-// CurrentPackFormat identifies packs created by this fork of packwiz. It is
-// intentionally distinct from upstream packwiz's "packwiz:x.x.x" format, so
-// packs are only compatible with this fork's own tooling.
+// CurrentPackFormat identifies packs made by this fork; it differs from upstream's, so the two are incompatible.
 const CurrentPackFormat = "evictedcucumber-packwiz:1.0.0"
 
-// LoadPack loads the modpack metadata to a Pack struct
+// LoadPack also merges the pack's options into viper.
 func LoadPack() (Pack, error) {
 	data, err := os.ReadFile(viper.GetString("pack-file"))
 	if err != nil {
@@ -163,9 +158,7 @@ func (pack *Pack) UpdateIndexHash() error {
 		return err
 	}
 
-	// Hash usage strategy (may change):
-	// Just use SHA256, overwrite existing hash regardless of what it is
-	// May update later to continue using the same hash that was already being used
+	// Always SHA256, replacing whatever hash was there.
 	h, err := GetHashImpl("sha256")
 	if err != nil {
 		_ = f.Close()
@@ -202,7 +195,6 @@ func (pack Pack) Write() error {
 	}
 
 	enc := toml.NewEncoder(f)
-	// Disable indentation
 	enc.Indent = ""
 	err = enc.Encode(pack)
 	if err != nil {

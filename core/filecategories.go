@@ -12,10 +12,10 @@ import (
 	gitignore "github.com/sabhiram/go-gitignore"
 )
 
-// FileCategoriesFile is the file in the pack's folder that sorts the files packwiz doesn't track, such as flake.nix, into
-// categories. A file in a category is committed on its own by packwiz commit, as a
-// chore in the scope of its category, instead of being left alone as one packwiz doesn't recognise. Like .packwizignore,
-// it isn't tracked by the index, so it isn't distributed with the pack.
+// FileCategoriesFile is the file in the pack's folder that sorts the files packwiz doesn't track, such as flake.nix,
+// into categories. packwiz commit commits a file in a category on its own, as a chore in the scope of its category,
+// instead of leaving it alone as one it doesn't recognise. Like .packwizignore, it isn't tracked by the index, so it
+// isn't distributed with the pack.
 //
 //	[categories]
 //	dev = ["flake.nix", "flake.lock", ".envrc"]
@@ -34,9 +34,7 @@ type FileCategory struct {
 	Description string
 }
 
-// FileCategoryList are the categories a file can be put in, which are the only ones: a commit's scope says what kind of
-// change it is, so it comes from a fixed set that the changelog and anyone reading the log can rely on. The manual for
-// "packwiz commit" lists them, from this.
+// FileCategoryList is the fixed set of categories; "packwiz commit"'s manual lists them from it.
 var FileCategoryList = []FileCategory{
 	{"dev", "development tooling: flake.nix, lefthook.yml, .envrc"},
 	{"docs", "documentation: README.md, LICENSE, docs/"},
@@ -108,10 +106,7 @@ func LoadFileCategories(packRoot string) (FileCategories, error) {
 	return categories, nil
 }
 
-// builtinDocs are the files in the pack's folder that are documentation whether or not the pack's FileCategoriesFile says
-// so (or there is one), so a pack's README and licence are committed as "chore(docs)" without being listed anywhere. They
-// are DocFiles but for the changelog, which packwiz writes itself and so already recognises. A category the pack gives
-// them in its own file wins.
+// builtinDocs are always in docs unless the pack's FileCategoriesFile puts them elsewhere, so a pack needn't list them.
 var builtinDocs = []string{"README.md", "LICENSE"}
 
 // builtinDev are the files in the pack's folder that are development tooling whether or not the pack's FileCategoriesFile

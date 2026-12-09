@@ -1,7 +1,6 @@
 package core
 
-// MetaExtension is the file extension of the mod metadata files
-// Note that this is currently not required; it will only be used for new files.
+// MetaExtension is the extension of mod metadata files written now; MetaExtensionOld is the older one, still accepted when reading.
 const MetaExtension = ".pw.toml"
 
 const MetaExtensionOld = ".toml"

@@ -15,10 +15,7 @@ import (
 	"slices"
 )
 
-// maxConcurrentDownloads bounds how many files are downloaded/hashed at once;
-// downloads are independent network I/O, so serialising them (as a single
-// goroutine previously did) leaves significant wall-clock time on the table
-// for packs with many mods.
+// maxConcurrentDownloads bounds how many files are downloaded and hashed at once.
 const maxConcurrentDownloads = 8
 
 const UserAgent = "packwiz/packwiz"
@@ -110,13 +107,10 @@ func (d *downloadSessionInternal) StartDownloads() chan CompletedDownload {
 	return downloads
 }
 
-// runDownloadTask resolves a single download task, either by reusing a cached
-// file or downloading it fresh. It's safe to call concurrently from multiple
-// goroutines sharing the same downloadSessionInternal.
+// runDownloadTask reuses the cached file or downloads a new one. Safe to call concurrently.
 func (d *downloadSessionInternal) runDownloadTask(task downloadTask) CompletedDownload {
 	warnings := make([]error, 0)
 
-	// Get handle for mod
 	d.cacheMutex.Lock()
 	cacheHandle := d.cacheIndex.GetHandleFromHash(task.hashFormat, task.hash)
 	d.cacheMutex.Unlock()
@@ -124,7 +118,6 @@ func (d *downloadSessionInternal) runDownloadTask(task downloadTask) CompletedDo
 	if cacheHandle != nil {
 		download, err := reuseExistingFile(cacheHandle, d.hashesToObtain, task.mod, &d.cacheMutex)
 		if err != nil {
-			// Remove handle and try again
 			d.cacheMutex.Lock()
 			cacheHandle.Remove()
 			d.cacheMutex.Unlock()
@@ -158,7 +151,6 @@ func (d *downloadSessionInternal) SaveIndex() error {
 }
 
 func reuseExistingFile(cacheHandle *CacheIndexHandle, hashesToObtain []string, mod *Mod, cacheMutex *sync.Mutex) (CompletedDownload, error) {
-	// Already stored; try using it!
 	file, err := cacheHandle.Open()
 	if err == nil {
 		// The cache is trusted without rehashing, so a file that was left empty or cut short (an interrupted write,
@@ -197,17 +189,14 @@ func reuseExistingFile(cacheHandle *CacheIndexHandle, hashesToObtain []string, m
 	}
 }
 
-// discardTempFile closes and removes an abandoned download temp file, best-effort.
-// Every path that creates a temp file but doesn't hand it off to CreateFromTemp
-// must call this, otherwise it's orphaned under <cache>/temp/ forever (nothing
-// else ever sweeps that directory).
+// discardTempFile closes and removes an abandoned download temp file. Every path
+// that doesn't hand the file to CreateFromTemp must call it, or the file stays in <cache>/temp/.
 func discardTempFile(tempFile *os.File) {
 	_ = tempFile.Close()
 	_ = os.Remove(tempFile.Name())
 }
 
 func downloadNewFile(task *downloadTask, cacheFolder string, hashesToObtain []string, index *CacheIndex, cacheMutex *sync.Mutex) (CompletedDownload, error) {
-	// Create temp file to download to
 	tempFile, err := os.CreateTemp(filepath.Join(cacheFolder, "temp"), "download-tmp")
 	if err != nil {
 		return CompletedDownload{}, fmt.Errorf("failed to create temporary file for download: %w", err)
@@ -242,23 +231,16 @@ func downloadNewFile(task *downloadTask, cacheFolder string, hashesToObtain []st
 		return CompletedDownload{}, fmt.Errorf("failed to download: %w", err)
 	}
 
-	// Create handle with calculated hashes and update the index's stored hashes;
-	// both read/write the shared CacheIndex, so must happen atomically under the
-	// lock - otherwise two concurrent downloads of identical content could both
-	// decide they're new and race to rename into the same cache destination.
+	// Both touch the shared CacheIndex, so they must happen under one lock:
+	// otherwise two downloads of identical content could both decide they are new.
 	cacheMutex.Lock()
 	cacheHandle, _ := index.NewHandleFromHashes(hashes)
 	warnings := cacheHandle.UpdateIndex()
 	cacheMutex.Unlock()
 
-	// Always move our own temp copy into the cache, even if this hash was
-	// already present in the index: the index entry can become visible to
-	// other goroutines before the owning goroutine has actually renamed its
-	// file into place, so another goroutine's file may not exist on disk yet.
-	// Since the cache path
-	// is derived from the content hash and os.Rename atomically replaces an
-	// existing destination, racing to rename byte-identical content here is
-	// safe - whichever goroutine's rename lands last simply wins.
+	// Always move our own temp copy into the cache, even if the hash is already
+	// indexed: the owning goroutine may not have renamed its file yet. Renaming
+	// identical content is safe, as os.Rename atomically replaces the destination.
 	file, err := cacheHandle.CreateFromTemp(tempFile)
 	if err != nil {
 		return CompletedDownload{}, fmt.Errorf("failed to move file %s to cache: %w", cacheHandle.Path(), err)
@@ -282,8 +264,8 @@ func selectPreferredHash(hashes map[string]string) (currHashFormat string, currH
 	return
 }
 
-// getHashListsForDownload creates a hashes map with the given validate hash+format,
-// ensures cacheHashFormat is in hashesToObtain (cloned+returned) and validateHashFormat isn't
+// getHashListsForDownload returns hashesToObtain (copied) with cacheHashFormat added
+// and validateHashFormat removed, plus a hashes map holding only the validate hash.
 func getHashListsForDownload(hashesToObtain []string, validateHashFormat string, validateHash string) ([]string, map[string]string) {
 	hashes := make(map[string]string)
 	hashes[validateHashFormat] = validateHash
@@ -308,7 +290,6 @@ func teeHashes(hashesToObtain []string, hashes map[string]string,
 		return errors.New("failed to find preferred hash for file")
 	}
 
-	// Create writers for all the hashers
 	mainHasher, err := GetHashImpl(validateHashFormat)
 	if err != nil {
 		return fmt.Errorf("failed to get hash format %s", validateHashFormat)
@@ -324,7 +305,6 @@ func teeHashes(hashesToObtain []string, hashes map[string]string,
 	}
 	allWriters = append(allWriters, mainHasher, dst)
 
-	// Copy source to all writers (all hashers and dst)
 	w := io.MultiWriter(allWriters...)
 	_, err = io.Copy(w, src)
 	if err != nil {
@@ -365,10 +345,7 @@ type CacheIndexHandle struct {
 
 func (c *CacheIndex) updateVersion() {
 	if c.Version == 1 {
-		// Version 1 had an error where it wouldn't properly download files,
-		// resulting in files with size zero.
-		// This is fixed in version 2. We presume that all empty files downloaded
-		// in version 1 are broken.
+		// Version 1 could leave empty files in the cache; drop them, and entries whose file is missing.
 		toRemove := []int{}
 		for hashIdx, hash := range c.Hashes[cacheHashFormat] {
 			stats, err := os.Stat(filepath.Join(c.cachePath, hash[:2], hash[2:]))
@@ -496,14 +473,12 @@ func (c *CacheIndex) rehashFile(cacheHash string, hashFormat string) (string, er
 }
 
 func (c *CacheIndex) NewHandleFromHashes(hashes map[string]string) (*CacheIndexHandle, bool) {
-	// Ensure hashes contains the cache hash format
 	if _, ok := hashes[cacheHashFormat]; !ok {
 		panic("NewHandleFromHashes didn't get any value for " + cacheHashFormat)
 	}
 	// Only compare with the cache hash format - other hashes might be insecure or likely to collide
 	handle := c.GetHandleFromHash(cacheHashFormat, hashes[cacheHashFormat])
 	if handle != nil {
-		// Add hashes to handle
 		for hashFormat2, hash2 := range hashes {
 			handle.Hashes[hashFormat2] = strings.ToLower(hash2)
 		}
@@ -610,11 +585,9 @@ func (h *CacheIndexHandle) CreateFromTemp(temp *os.File) (*os.File, error) {
 }
 
 func (h *CacheIndexHandle) UpdateIndex() (warnings []error) {
-	// Add hashes to index
 	for hashFormat, hash := range h.Hashes {
 		hashList := h.index.Hashes[hashFormat]
 		if h.hashIdx >= len(hashList) {
-			// Add empty values to make hashList fit hashIdx
 			hashList = append(hashList, make([]string, (h.hashIdx-len(hashList))+1)...)
 			h.index.Hashes[hashFormat] = hashList
 		}
@@ -633,10 +606,7 @@ func (h *CacheIndexHandle) UpdateIndex() (warnings []error) {
 }
 
 func (h *CacheIndexHandle) Remove() {
-	// Iterate every format tracked by the index (not just the ones this handle
-	// happens to have a value for) so all per-format lists stay aligned by index;
-	// a format list may have data past hashIdx even if this handle's own value
-	// at hashIdx is empty/unset.
+	// Go through every format in the index, not just this handle's, so all the per-format lists stay aligned.
 	for hashFormat := range h.index.Hashes {
 		hashList := h.index.Hashes[hashFormat]
 		if h.hashIdx < len(hashList) {
@@ -673,7 +643,6 @@ func removeEmpty(hashList []string) ([]string, []int) {
 }
 
 func CreateDownloadSession(mods []*Mod, hashesToObtain []string) (DownloadSession, error) {
-	// Load cache index
 	cacheIndex := CacheIndex{Version: cacheLatestVersion, Hashes: make(map[string][]string)}
 	cachePath, err := GetPackwizCache()
 	if err != nil {
@@ -699,20 +668,17 @@ func CreateDownloadSession(mods []*Mod, hashesToObtain []string) (DownloadSessio
 		}
 	}
 
-	// Ensure some parts of the index are initialised
 	_, hasCacheHashFmt := cacheIndex.Hashes[cacheHashFormat]
 	if !hasCacheHashFmt {
 		cacheIndex.Hashes[cacheHashFormat] = make([]string, 0)
 	}
 	cacheIndex.cachePath = cachePath
 
-	// Ensure the cache's version is up-to-date
 	cacheIndex.updateVersion()
 	if cacheIndex.Version > cacheLatestVersion {
 		return nil, fmt.Errorf("cache index is too new (version %v)", cacheIndex.Version)
 	}
 
-	// Clean up empty entries in index
 	var removedEntries []int
 	cacheIndex.Hashes[cacheHashFormat], removedEntries = removeEmpty(cacheIndex.Hashes[cacheHashFormat])
 	if len(removedEntries) > 0 {
@@ -725,18 +691,15 @@ func CreateDownloadSession(mods []*Mod, hashesToObtain []string) (DownloadSessio
 
 	cacheIndex.nextHashIdx = len(cacheIndex.Hashes[cacheHashFormat])
 
-	// Create import folder
 	err = os.MkdirAll(filepath.Join(cachePath, DownloadCacheImportFolder), 0755)
 	if err != nil {
 		return nil, fmt.Errorf("error creating cache import folder: %w", err)
 	}
-	// Move import files
 	err = cacheIndex.MoveImportFiles()
 	if err != nil {
 		return nil, fmt.Errorf("error updating cache import folder: %w", err)
 	}
 
-	// Create session
 	downloadSession := downloadSessionInternal{
 		cacheIndex:     cacheIndex,
 		cacheFolder:    cachePath,
@@ -745,7 +708,6 @@ func CreateDownloadSession(mods []*Mod, hashesToObtain []string) (DownloadSessio
 
 	pendingMetadata := make(map[string][]*Mod)
 
-	// Get necessary metadata for all files
 	for _, mod := range mods {
 		if mod.Download.Mode == ModeURL || mod.Download.Mode == "" {
 			downloadSession.downloadTasks = append(downloadSession.downloadTasks, downloadTask{
@@ -804,7 +766,6 @@ func CreateDownloadSession(mods []*Mod, hashesToObtain []string) (DownloadSessio
 
 	// TODO: index housekeeping? i.e. remove deleted files, remove old files (LRU?)
 
-	// Save index after importing and Force index updates
 	err = downloadSession.SaveIndex()
 	if err != nil {
 		return nil, fmt.Errorf("error writing cache index: %w", err)
