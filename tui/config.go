@@ -13,8 +13,8 @@ import (
 	"github.com/evictedcucumber/packwiz/internal/ui"
 )
 
-// The config screen is "packwiz config list" and "packwiz config relate" on one screen: the pack's config files as a
-// tree of the mod that claims each, with the files nothing claims under "Invalid", and keys to record who owns what.
+// The config screen is "packwiz config list" and "packwiz config relate" on one screen, with the files nothing claims
+// under "Invalid".
 
 var (
 	keyUp       = key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑/↓", "move"))
@@ -41,13 +41,12 @@ var configKeys = []key.Binding{keyRelate, keyUnrelate, keyMark, keySearch, keyFi
 // searchKeys are the bindings while a search is being typed.
 var searchKeys = []key.Binding{keyFilterDone, keyFilterClear, keyPickerMove}
 
-// loadedMsg is the pack's config files having been read again.
 type loadedMsg struct {
 	data configData
 	err  error
 }
 
-// reloadedMsg is the pack's config files having been read again because the screen was switched to.
+// reloadedMsg is loadedMsg for a read made on switching to the screen.
 type reloadedMsg struct {
 	data configData
 	err  error
@@ -56,7 +55,6 @@ type reloadedMsg struct {
 // changedMsg is a change to the pack having been made, or failed. Either way the pack is read again, as a change that
 // failed can have been made in part.
 type changedMsg struct {
-	// text says what was done, if it was
 	text string
 	err  error
 }
@@ -68,29 +66,24 @@ type refreshedMsg struct {
 	err     error
 }
 
-// configScreen shows the pack's config files and changes who owns them.
 type configScreen struct {
 	backend configBackend
 	data    configData
 
 	filter stateFilter
-	// search is what is being searched for, which leaves only the files that match it (see buildRows), and searching is
-	// whether it is being typed, when keys go to it rather than being commands
+	// searching is whether the search is being typed, when keys go to it rather than being commands
 	search    input
 	searching bool
-	// folded are the groups that are folded away, by id
-	folded map[string]bool
-	// marked are the files picked to be related together, by path
-	marked map[string]bool
+	folded    map[string]bool
+	marked    map[string]bool
 
 	rows   []row
 	cursor int
 	offset int
 
 	overlay overlay
-	// busy says what is being waited for, if something is
-	busy   string
-	status status
+	busy    string
+	status  status
 
 	width, height int
 }
@@ -115,7 +108,6 @@ func (s *configScreen) activate() tea.Cmd {
 	})
 }
 
-// working is whether the pack is being changed, or read after it was.
 func (s *configScreen) working() bool { return s.busy != "" }
 
 func (s *configScreen) modal() bool { return s.overlay != nil || s.searching }
@@ -138,18 +130,15 @@ func (s *configScreen) setSize(width, height int) {
 	}
 }
 
-// open shows a box over the tree.
 func (s *configScreen) open(o overlay) {
 	o.setSize(s.width, s.listHeight())
 	s.overlay = o
 }
 
-// listHeight is how many rows are shown at once: the screen less its summary line and its status line.
 func (s *configScreen) listHeight() int {
 	return max(s.height-2, 1)
 }
 
-// current is the row the cursor is on.
 func (s *configScreen) current() (row, bool) {
 	if s.cursor < 0 || s.cursor >= len(s.rows) {
 		return row{}, false
@@ -157,8 +146,7 @@ func (s *configScreen) current() (row, bool) {
 	return s.rows[s.cursor], true
 }
 
-// rebuild makes the rows again, from the data, the filter, the search and what is folded, keeping the cursor on the row
-// it was on.
+// rebuild makes the rows again, keeping the cursor on the row it was on.
 func (s *configScreen) rebuild() {
 	prev, had := s.current()
 	s.rows = buildRows(s.data.tree, s.filter, s.folded, fuzzy.Parse(s.search.String()))
@@ -166,10 +154,8 @@ func (s *configScreen) rebuild() {
 	s.clampScroll()
 }
 
-// rebuildForSearch is rebuild for when what is searched for has changed: the cursor goes to the file that matches it
-// best, as that is the one that is being looked for, and it is where relating and marking start from. The first of the
-// files that match as well as each other is the one, so that the cursor doesn't move about among them. With nothing
-// searched for any more it is where it was.
+// rebuildForSearch is rebuild for when the search has changed: the cursor goes to the best match (the first of equals,
+// so it doesn't move about among them), or stays where it was once nothing is searched for.
 func (s *configScreen) rebuildForSearch() {
 	if s.search.empty() {
 		s.rebuild()
@@ -186,8 +172,7 @@ func (s *configScreen) rebuildForSearch() {
 	s.clampScroll()
 }
 
-// locate finds where the cursor should be in the rows, given the row it was on: on it if it is there, else on the same
-// file (which is what a file that has been claimed is, in another group), else on its group, else as near as it was.
+// locate finds the cursor's row: the same row, else the same file in another group, else its group, else as near as it was.
 func (s *configScreen) locate(prev row, had bool) int {
 	if !had {
 		return 0
@@ -246,7 +231,6 @@ func (s *configScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 			s.status = errorStatus(msg.err)
 		} else {
 			s.status = successStatus(msg.text)
-			// What was marked has been done, or is what the change was about, whichever it was
 			clear(s.marked)
 		}
 		s.busy = "Reading the pack again…"
@@ -278,8 +262,7 @@ func (s *configScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// applyData shows data that was read, in place of what was there. Files that are marked and no longer there are
-// unmarked, as they can't be related.
+// applyData unmarks files that are no longer there, as they can't be related.
 func (s *configScreen) applyData(data configData) {
 	s.data = data
 	present := map[string]bool{}
@@ -362,8 +345,6 @@ func (s *configScreen) updateKey(msg tea.KeyPressMsg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// updateSearching handles a key while a search is being typed: text goes into it, and what matches is shown as it does;
-// the arrow keys move through what matches, enter leaves what was typed as the search, and esc takes it away.
 func (s *configScreen) updateSearching(msg tea.KeyPressMsg) (screen, tea.Cmd) {
 	switch {
 	case key.Matches(msg, keyFilterClear):
@@ -392,7 +373,6 @@ func (s *configScreen) updateSearching(msg tea.KeyPressMsg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// count writes a number of things: "1 file", "3 files".
 func count(n int, one, many string) string {
 	if n == 1 {
 		return "1 " + one
@@ -400,8 +380,7 @@ func count(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// fold folds the group the cursor is on. On a file it moves the cursor to the row of the file's group instead, as going
-// left does in any tree.
+// fold folds the group the cursor is on; on a file it moves the cursor to the file's group instead.
 func (s *configScreen) fold() {
 	r, ok := s.current()
 	if !ok {
@@ -426,8 +405,7 @@ func (s *configScreen) setFolded(folded bool) {
 	s.rebuild()
 }
 
-// mark picks the file the cursor is on to be related together with others, or unpicks it. On a group's row it picks
-// all of the files in the group, unless they all are already, and then it unpicks them.
+// mark toggles the file under the cursor; on a group's row it marks all its files, or unmarks them if all are marked.
 func (s *configScreen) mark() {
 	r, ok := s.current()
 	if !ok {
@@ -457,8 +435,7 @@ func (s *configScreen) mark() {
 	}
 }
 
-// relateSubjects are the files that relating would be about: the ones that are marked, or if none is, what the cursor is
-// on (a file, or all the files of a group).
+// relateSubjects are the marked files, or if none, the file or group under the cursor.
 func (s *configScreen) relateSubjects() []string {
 	if len(s.marked) > 0 {
 		return slices.Sorted(maps.Keys(s.marked))
@@ -478,7 +455,6 @@ func (s *configScreen) relateSubjects() []string {
 
 func (s *configScreen) openRelate() (screen, tea.Cmd) {
 	if s.busy != "" {
-		// What is being waited for is on the status line, and it will be a moment
 		return s, nil
 	}
 	subjects := s.relateSubjects()
@@ -493,7 +469,6 @@ func (s *configScreen) openRelate() (screen, tea.Cmd) {
 
 func (s *configScreen) openUnrelate() (screen, tea.Cmd) {
 	if s.busy != "" {
-		// What is being waited for is on the status line, and it will be a moment
 		return s, nil
 	}
 	r, ok := s.current()
@@ -577,7 +552,6 @@ func (s *configScreen) startRelate(p *picker) (screen, tea.Cmd) {
 	}
 }
 
-// relateSummary says what relating did.
 func relateSummary(result relateResult, owners []owner, entries []string) string {
 	switch {
 	case result.added == 0:
@@ -615,7 +589,6 @@ func (s *configScreen) startUnrelate(u *unrelatePrompt) (screen, tea.Cmd) {
 
 func (s *configScreen) startRefresh() (screen, tea.Cmd) {
 	if s.busy != "" {
-		// What is being waited for is on the status line, and it will be a moment
 		return s, nil
 	}
 	s.busy = "Refreshing the index…"
@@ -640,7 +613,6 @@ func (s *configScreen) view() string {
 	return strings.Join(lines, "\n")
 }
 
-// summary is the line above the tree: what it shows, and how much of it there is.
 func (s *configScreen) summary() string {
 	counts := countStates(s.data.tree)
 	left := ui.Bold.Sprint("Config files") + ui.Muted.Sprint(" · showing "+s.filter.String()) + "  " +
@@ -670,8 +642,6 @@ func (s *configScreen) statusLine() string {
 	return ""
 }
 
-// listLines are the lines between the summary and the status: the tree, or the box that is open over it. There are
-// always as many as there is room for.
 func (s *configScreen) listLines() []string {
 	h := s.listHeight()
 	if s.overlay != nil {
@@ -725,7 +695,6 @@ func (s *configScreen) renderRow(r row, selected bool) string {
 		if r.folded {
 			arrow = "▸"
 		}
-		// What a search found in the name is picked out
 		title := ui.Bold.Sprint(highlight(r.title, r.positions, ui.Info))
 		if r.owner.kind == ownerNone {
 			title = ui.Bold.Sprint(ui.Warning.Sprint(highlight(r.title, r.positions, ui.Info)))

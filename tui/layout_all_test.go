@@ -15,9 +15,7 @@ import (
 
 const longText = "a line of text that goes on well past the edge of any terminal that anyone has, to be cut or wrapped"
 
-// newFullApp makes the app with every screen the TUI has, on a pack with names and paths that are too long, where what needs
-// the network has something to say without it, so that each screen has what to draw: what is long enough to fill it, and
-// what has to be cut or wrapped to fit.
+// newFullApp has every screen, on a pack with names too long to fit.
 func newFullApp(t *testing.T, width, height int) *app {
 	t.Helper()
 	setUpLongPack(t)
@@ -73,7 +71,6 @@ func newFullApp(t *testing.T, width, height int) *app {
 	return a
 }
 
-// goToScreen goes to the screen with a name.
 func goToScreen(t *testing.T, a *app, title string) {
 	t.Helper()
 	for i, s := range a.screens {

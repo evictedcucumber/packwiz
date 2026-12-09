@@ -12,10 +12,6 @@ import (
 	"github.com/spf13/viper"
 )
 
-// The release screen is "packwiz changelog", "packwiz changelog release", "packwiz commit" and "packwiz git release":
-// the release that the pack's changes would make, what hasn't been committed yet, and keys to commit, to release, and to
-// write the changelog.
-
 var (
 	keyRelease        = key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "release"))
 	keyReleaseCommit  = key.NewBinding(key.WithKeys("C"), key.WithHelp("C", "commit"))
@@ -26,33 +22,28 @@ var (
 
 var releaseKeys = []key.Binding{keyRelease, keyReleaseCommit, keyReleaseVersion, keyReleaseTag, keyReleaseSave, keyRecheck, keyUp, keyTop}
 
-// releaseLoadedMsg is the answer to working out the next release.
 type releaseLoadedMsg struct {
 	data releaseData
 	err  error
 }
 
-// releaseCommittedMsg is the pack having been committed, or having failed to be.
 type releaseCommittedMsg struct {
 	committed []string
 	notices   []string
 	err       error
 }
 
-// releaseMadeMsg is a release having been made, or having failed to be.
 type releaseMadeMsg struct {
 	outcome releaseOutcome
 	err     error
 }
 
-// releaseSavedMsg is the changelog having been written, or having failed to be.
 type releaseSavedMsg struct {
 	path    string
 	notices []string
 	err     error
 }
 
-// releaseScreen shows the next release, and commits and releases.
 type releaseScreen struct {
 	page
 	backend releaseBackend
@@ -71,7 +62,6 @@ type releaseScreen struct {
 	pending releaseAsk
 }
 
-// releaseAsk is what a box of the release screen is for.
 type releaseAsk int
 
 const (
@@ -89,8 +79,7 @@ func (s *releaseScreen) title() string { return "Release" }
 
 func (s *releaseScreen) about() string { return "see what the next release is, commit, and release" }
 
-// activate works out the release the first time the screen is shown. After that it shows what it found, which is worked out
-// again when asked to, as it reads the log and asks the network about mods that don't record their version.
+// activate works out the release the first time only, since it reads the log and asks the network.
 func (s *releaseScreen) activate() tea.Cmd {
 	if s.ran || s.running() {
 		return nil
@@ -114,7 +103,6 @@ func (s *releaseScreen) startLoad() tea.Cmd {
 	})
 }
 
-// tagging is whether releasing commits and tags the release.
 func (s *releaseScreen) tagging() bool {
 	return s.data != nil && s.data.preview.InRepository && s.tag
 }
@@ -176,7 +164,6 @@ func (s *releaseScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// commitSummary says what committing did.
 func commitSummary(committed []string) string {
 	switch len(committed) {
 	case 0:
@@ -187,7 +174,6 @@ func commitSummary(committed []string) string {
 	return fmt.Sprintf("Made %s", count(len(committed), "commit", "commits"))
 }
 
-// firstLine is the first line of a commit message, which is its subject.
 func firstLine(message string) string {
 	first, _, _ := strings.Cut(message, "\n")
 	return first
@@ -233,7 +219,6 @@ func (s *releaseScreen) updateKey(msg tea.KeyPressMsg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// checkVersion says what is wrong with a version that was typed, or "" if it will do.
 func checkVersion(text string) string {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -290,7 +275,6 @@ func (s *releaseScreen) askRelease() (screen, tea.Cmd) {
 	return s, nil
 }
 
-// releaseKind says what makes the release: how far its changes raise the version.
 func releaseKind(p changelog.Preview) string {
 	if p.Last == "" {
 		return "first release"
@@ -331,7 +315,7 @@ func (s *releaseScreen) updateOverlay(msg tea.Msg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// made says what releasing did, and works out the next release, which is of what has changed since.
+// made says what releasing did and works out the next release.
 func (s *releaseScreen) made(msg releaseMadeMsg) (screen, tea.Cmd) {
 	o := msg.outcome
 	switch {
@@ -349,7 +333,6 @@ func (s *releaseScreen) made(msg releaseMadeMsg) (screen, tea.Cmd) {
 	return s, s.startLoad()
 }
 
-// styleCommit shows a commit message: its subject, in bold, and the rest as it is.
 func styleCommit(message string) string {
 	subject, body, hasBody := strings.Cut(message, "\n")
 	if !hasBody {
@@ -358,7 +341,6 @@ func styleCommit(message string) string {
 	return ui.Bold.Sprint(subject) + "\n" + strings.TrimSpace(body)
 }
 
-// releaseReport is the lines that say where the pack is, what isn't committed, and what the release would be.
 func releaseReport(d releaseData) func(width int) []string {
 	return func(width int) []string {
 		p := d.preview

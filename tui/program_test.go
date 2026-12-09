@@ -11,7 +11,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// syncBuffer is what a program draws to, which the test reads from another goroutine.
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -29,7 +28,6 @@ func (b *syncBuffer) Len() int {
 	return b.buf.Len()
 }
 
-// waitFor waits until condition is true, failing the test if it isn't within a few seconds.
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -41,10 +39,8 @@ func waitFor(t *testing.T, what string, condition func() bool) {
 	}
 }
 
-// Runs the app as a program, with the bytes a terminal sends for keys, so that the parts that the other tests call
-// directly are run as they are for real: reading keys, running commands and their results coming back, and quitting.
-// It can't see the screen (what is drawn is cell by cell, with the cursor moved about, not text to search in), so it goes
-// by what the program did to the pack.
+// Runs the app as a real program with raw key bytes. The screen can't be searched as text, so it checks what was
+// written to the pack.
 func TestProgramRelatesAFileFromKeyPresses(t *testing.T) {
 	setUpPack(t)
 	backend := packBackend{}

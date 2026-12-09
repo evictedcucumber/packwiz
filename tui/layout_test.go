@@ -12,8 +12,7 @@ import (
 	"github.com/evictedcucumber/packwiz/internal/ui"
 )
 
-// newLongApp is newTestApp for a pack with names and paths that are too long for a terminal, and enough mods to fill a
-// picker, so that what is drawn has to be cut to fit.
+// newLongApp is newTestApp on a pack with names too long for a terminal, so what is drawn has to be cut.
 func newLongApp(t *testing.T, width, height int) *app {
 	t.Helper()
 	setUpLongPack(t)
@@ -26,8 +25,7 @@ func newLongApp(t *testing.T, width, height int) *app {
 	return a
 }
 
-// setUpLongPack is the pack that setUpPack makes with names and paths that are too long for a terminal, in the pack and
-// the screens that show them.
+// setUpLongPack is setUpPack with names and paths too long for a terminal.
 func setUpLongPack(t *testing.T) {
 	t.Helper()
 	setUpPack(t)
@@ -48,7 +46,6 @@ func setUpLongPack(t *testing.T) {
 	claimInPack(t, "neoforge", "config/neoforge-with-a-long-name-so-that-it-cannot-fit-in-forty-columns-either.toml")
 }
 
-// states are the things the app can be showing, each a way to get to it from a new app.
 var states = map[string][]string{
 	"the tree":            nil,
 	"the end of the tree": {"G"},

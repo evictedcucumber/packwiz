@@ -1,11 +1,9 @@
 // Package tui is packwiz's interactive terminal interface (packwiz, run with no command), built on Bubble Tea.
 //
-// It is a self-registering command package, like modrinth and changelog: importing it for its side effects adds the
-// command. It works through core, the same as the commands do, so what it writes to a pack is what they write: it has
-// no way of changing a pack of its own.
+// It is a self-registering command package, like modrinth and changelog, and changes a pack only through core.
 //
-// The app (app.go) is a header, a footer, and one screen between them. A screen is a page of the interface, and
-// knows nothing of the others; for now there is the one, for config files (config.go).
+// The app (app.go) is a header, a footer and one screen between them; a screen knows nothing of the others (see
+// newScreens).
 package tui
 
 import (
@@ -27,14 +25,15 @@ do, on screens. Go between them with tab and shift+tab, or with the number of a 
 
   1 Overview   what the pack is and what is in it
   2 Mods       the pack's mods, as "packwiz list" has them: search them, pin one, mark one as a dependency, update one, write
-               the list to MODS.md, and see what the pack knows of it
+               the list to MODS.md, write the server's list to serverconfig/MODS.md, and see what the pack knows of it
   3 Add        add a mod, resource pack or shader from Modrinth, as "packwiz modrinth add" does: search for it by name, or
                give the address of its page or its slug, and see what it needs before you say yes
   4 Updates    look for new versions of the mods, pick the ones to update, and update them, as "packwiz update --all" does
   5 Check      what "packwiz validate" finds wrong with the pack, and "packwiz fix" for what can be fixed
   6 Deps       what each mod needs and whether the pack has it, as "packwiz modrinth deps" does, and saving what was looked up
   7 Config     the pack's config files, as "packwiz config list" has them, and who owns each, as "packwiz config relate" says
-  8 Export     export the pack as a .mrpack for Modrinth, as "packwiz modrinth export" does
+  8 Export     export the pack as a .mrpack for Modrinth, a server pack (s) or a Bisect Hosting pack (b), as "packwiz modrinth
+               export" does
   9 Release    the release that the pack's changes would make ("packwiz changelog"), committing what hasn't been ("packwiz
                commit"), releasing ("packwiz changelog release", "packwiz git release") and writing CHANGELOG.md
 
@@ -59,7 +58,10 @@ Relating writes what "packwiz config relate" does, and asks who to give the file
 say), its mod loader (NeoForge's own config files) and then the mods (type / to search them), and whether to claim each file
 or the folder it is in.
 
-It needs a terminal to run in.`
+Colour is chosen by PACKWIZ_COLOR (auto, always or never), or by color in .packwiz.toml in packwiz's data folder
+($XDG_DATA_HOME/packwiz on Linux, if set); auto is off for NO_COLOR and TERM=dumb.
+
+It needs a terminal at least 40 columns wide and 10 lines high.`
 
 // launch opens the interface, and exits with a message if it can't be
 func launch() {
@@ -69,9 +71,8 @@ func launch() {
 	}
 }
 
-// run opens the interface on the pack in the current directory, or if there is none on a screen that makes one. The pack is
-// read first, so that a directory that has a pack that can't be read is an error on the terminal as it is for any other
-// command, rather than something the interface has to show.
+// run opens the interface on the pack in the current directory, or on the init screen if there is none. The pack is read
+// first, so an unreadable one is a plain terminal error, as for other commands.
 func run() error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return errors.New("packwiz needs a terminal to open its interface when given no command: its input and its output must both be one")

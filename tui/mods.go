@@ -373,8 +373,7 @@ func (s *modsScreen) moveKey(msg tea.KeyPressMsg) bool {
 	return true
 }
 
-// change begins a job that changes the pack, unless one is running, which is what is waited for first. What the job makes
-// of the pack is a modsChangedMsg.
+// change begins a job that changes the pack, unless one is already running. The job's result is a modsChangedMsg.
 func (s *modsScreen) change(text string, work func() modsChangedMsg) (screen, tea.Cmd) {
 	if s.running() {
 		return s, nil

@@ -14,8 +14,7 @@ import (
 	"github.com/evictedcucumber/packwiz/internal/ui"
 )
 
-// The init screen is "packwiz init": it is what the TUI opens on in a folder that has no pack, asks what the pack is, and
-// makes it. Once it has, the TUI goes on with the pack as if it had been opened on it.
+// The init screen is "packwiz init", which the TUI opens on in a folder with no pack.
 
 var (
 	keyInitNext   = key.NewBinding(key.WithKeys("enter", "down", "tab"), key.WithHelp("enter", "next"))
@@ -26,7 +25,6 @@ var (
 
 var initKeys = []key.Binding{keyInitNext, keyInitPrev, keyInitChoose, keyInitCreate}
 
-// The fields of the screen, in the order they are in.
 const (
 	fieldName = iota
 	fieldAuthor
@@ -41,24 +39,20 @@ const (
 // defaultVersion is what the pack's version is unless it is told another.
 const defaultVersion = "1.0.0"
 
-// initVersionsMsg is the answer to looking up what versions of Minecraft there are.
 type initVersionsMsg struct {
 	versions minecraftVersions
 	err      error
 }
 
-// initCreatedMsg is the pack having been made, or having failed to be.
 type initCreatedMsg struct {
 	err error
 }
 
-// packCreatedMsg says that there is a pack now, which the app opens the rest of the interface on.
+// packCreatedMsg tells the app to open the pack's screens.
 type packCreatedMsg struct{}
 
-// openFailedMsg says that the pack that was made couldn't be opened.
 type openFailedMsg struct{ err error }
 
-// initScreen asks what a pack is, and makes it.
 type initScreen struct {
 	page
 	backend initBackend
@@ -103,7 +97,6 @@ func (s *initScreen) modal() bool { return true }
 
 func (s *initScreen) keys() []key.Binding { return initKeys }
 
-// inputs are the fields that are typed in, by the field they are for.
 func (s *initScreen) input(field int) *input {
 	switch field {
 	case fieldName:
@@ -120,7 +113,6 @@ func (s *initScreen) input(field int) *input {
 	return nil
 }
 
-// loaderName is the mod loader that is chosen, or "" for none.
 func (s *initScreen) loaderName() string {
 	if name := s.loaders[s.loader]; name != "none" {
 		return name
@@ -133,7 +125,6 @@ func (s *initScreen) skipped(field int) bool {
 	return field == fieldLoaderVersion && s.loaderName() == ""
 }
 
-// moveFocus goes to the next field (or the previous, for a negative delta) that isn't left out.
 func (s *initScreen) moveFocus(delta int) {
 	for range fieldCount {
 		s.focus = (s.focus + delta + fieldCount) % fieldCount
@@ -188,7 +179,6 @@ func (s *initScreen) updateKey(msg tea.KeyPressMsg) (screen, tea.Cmd) {
 	case key.Matches(msg, keyInitPrev):
 		s.moveFocus(-1)
 	case key.Matches(msg, keyInitNext) && msg.Key().Text == "":
-		// enter on the last field makes the pack, as there is nothing after it
 		if s.focus == fieldCreate && key.Matches(msg, keyOK) {
 			return s.startCreate()
 		}
@@ -207,7 +197,7 @@ func (s *initScreen) updateKey(msg tea.KeyPressMsg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// startCreate checks what was asked for, and makes the pack. Checking it needs the network, so it is done with the rest.
+// startCreate validates then creates the pack (validation needs the network).
 func (s *initScreen) startCreate() (screen, tea.Cmd) {
 	name := strings.TrimSpace(s.name.String())
 	if name == "" {

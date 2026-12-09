@@ -7,8 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// input is a line of text being typed: the filter of a list. It has no cursor to move about in it, as a filter is only
-// ever added to or cut back at its end, which keeps it simple enough to have nothing to get wrong.
+// input is a line of text being typed, such as a filter. It has no cursor: text is only added or deleted at its end.
 type input struct {
 	text []rune
 }
@@ -29,8 +28,8 @@ func (in *input) insert(text string) {
 	}
 }
 
-// handle edits the text as msg says, and reports whether msg was an edit (so the caller knows what it does with the
-// text may have changed). A message that isn't one, such as an arrow key, is left for the caller.
+// handle edits the text as msg says and reports whether msg was an edit. Other messages, such as an arrow key, are left
+// for the caller.
 func (in *input) handle(msg tea.Msg) bool {
 	switch msg := msg.(type) {
 	case tea.PasteMsg:

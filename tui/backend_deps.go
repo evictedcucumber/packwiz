@@ -6,7 +6,7 @@ import (
 )
 
 // depsBackend is what the dependencies screen needs of the pack: reporting what its mods depend on, and saving what was
-// looked up. Each reads the pack when it is called, as the other backends do.
+// looked up.
 type depsBackend interface {
 	// loadDependencies reports what the pack's mods depend on, as "packwiz modrinth deps" does. With refresh, the
 	// dependencies of every mod are looked up again, not only of those that record none.

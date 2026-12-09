@@ -28,8 +28,7 @@ type releaseOutcome struct {
 	notices   []string
 }
 
-// releaseBackend is what the release screen needs of the pack and of its repository. Each reads the pack when it is called,
-// as the other backends do.
+// releaseBackend is what the release screen needs of the pack and of its repository.
 type releaseBackend interface {
 	// loadRelease works out the next release, as "packwiz changelog" does, and what "packwiz commit" would commit if the
 	// pack is in a repository. version, if it isn't empty, is used for the release instead of the one that is worked out.
@@ -37,8 +36,7 @@ type releaseBackend interface {
 	// commit commits the pack, as "packwiz commit" does, and says which commits it made.
 	commit() (committed []string, notices []string, err error)
 	// release records a release, as "packwiz changelog release" does, which fails if the pack has changes that aren't
-	// committed. With tag it
-	// also commits the release and tags it, as "packwiz git release" does.
+	// committed. With tag it also commits the release and tags it, as "packwiz git release" does.
 	release(version string, tag bool) (releaseOutcome, error)
 	// saveChangelog writes CHANGELOG.md from the releases recorded so far, with what isn't released yet above them, and the
 	// server's changelog if the pack has a server pack, as "packwiz changelog --save" does, and says where and what it had

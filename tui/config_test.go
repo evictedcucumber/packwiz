@@ -58,7 +58,7 @@ func goToRowWhere(t *testing.T, s *configScreen, what string, match func(drawn s
 	t.Fatalf("no row of the tree is %s:\n%s", what, s.view())
 }
 
-// goToFile moves the cursor to the row of a file, wherever it is in the tree now.
+// goToFile moves the cursor to the row of a file, wherever it is in the tree.
 func goToFile(t *testing.T, s *configScreen, file string) {
 	t.Helper()
 	goToRowWhere(t, s, file, func(drawn string) bool {
@@ -276,7 +276,7 @@ func TestRelateAFileToAMod(t *testing.T) {
 		t.Errorf("Alpha Mod's config-files is %v, want it as it was", got)
 	}
 
-	// It is listed under the mod now, and the cursor went with it
+	// It is listed under the mod, and the cursor followed
 	want := []string{
 		"▾ Alpha Mod (4)", "├── config/alpha.json", "├── config/alpha/deep/x.json", "├── config/alpha/sub.json", "└── config/gone.json (missing)",
 		"▾ Beta Mod (1)", "└── config/orphan.json",
@@ -348,7 +348,7 @@ func TestRelateAFolderInsteadOfTheFile(t *testing.T) {
 	if got := claims(t, "beta"); !slices.Equal(got, []string{"config/other/"}) {
 		t.Errorf("Beta Mod's config-files is %v, want the folder", got)
 	}
-	// Both files in the folder are Beta Mod's now
+	// Both files in the folder are Beta Mod's
 	if got := tree(t, s); !slices.Contains(got, "▾ Beta Mod (2)") || !slices.Contains(got, "├── config/other/a.json") || !slices.Contains(got, "└── config/other/b.json") {
 		t.Errorf("the tree is %v, want both files under Beta Mod", got)
 	}
@@ -665,7 +665,7 @@ func TestUnrelateAFileTakesOutTheEntryThatClaimsIt(t *testing.T) {
 	if got := claims(t, "alpha"); !slices.Equal(got, []string{"config/alpha.json", "config/gone.json"}) {
 		t.Errorf("Alpha Mod's config-files is %v, want the folder taken out", got)
 	}
-	// Both files of the folder have no mod now
+	// Both files of the folder have no mod
 	want := []string{
 		"▾ Alpha Mod (2)", "├── config/alpha.json", "└── config/gone.json (missing)",
 		"▾ Invalid (5)", "├── config/alpha/deep/x.json", "├── config/alpha/sub.json", "├── config/orphan.json", "├── config/other/a.json", "└── config/other/b.json",

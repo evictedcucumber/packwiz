@@ -7,9 +7,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// report is text that is read more than it is used: what a check found, the dependencies of the mods, the release the
-// pack's changes would make. It is made for the width of the screen it is shown in, as it wraps to it, and it is scrolled
-// with the keys that move through a list.
+// report is text that is read more than used, such as a check's findings. It wraps to the screen's width and scrolls with
+// the list keys.
 type report struct {
 	// source makes the lines for a width
 	source func(width int) []string

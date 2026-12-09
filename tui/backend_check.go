@@ -8,7 +8,6 @@ import (
 )
 
 // checkBackend is what the check screen needs of the pack: checking it, working out what could be fixed and fixing it.
-// Each reads the pack when it is called, as the other backends do.
 type checkBackend interface {
 	// checkPack checks the pack as "packwiz validate" does, which asks Modrinth about mods that record no dependencies.
 	checkPack() (*modrinth.Check, error)

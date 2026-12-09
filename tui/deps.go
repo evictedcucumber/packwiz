@@ -10,9 +10,6 @@ import (
 	"github.com/evictedcucumber/packwiz/modrinth"
 )
 
-// The dependencies screen is "packwiz modrinth deps": what each of the pack's mods needs, and whether the pack has it, with
-// a key to save what it had to look up on Modrinth so that it needn't again.
-
 var (
 	keyDepsRefetch = key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "look everything up again"))
 	keyDepsSave    = key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "save what was looked up"))
@@ -20,19 +17,16 @@ var (
 
 var depsKeys = []key.Binding{keyDepsSave, keyRecheck, keyDepsRefetch, keyUp, keyTop}
 
-// depsLoadedMsg is the answer to reporting the dependencies.
 type depsLoadedMsg struct {
 	report *modrinth.DependencyReport
 	err    error
 }
 
-// depsSavedMsg is the dependencies having been saved, or having failed to be.
 type depsSavedMsg struct {
 	failures []string
 	err      error
 }
 
-// depsScreen reports what the mods depend on.
 type depsScreen struct {
 	page
 	backend depsBackend
@@ -50,8 +44,7 @@ func (s *depsScreen) title() string { return "Deps" }
 
 func (s *depsScreen) about() string { return "see what the mods need, and what the pack lacks" }
 
-// activate reports the dependencies the first time the screen is shown. Mods that record none are looked up on Modrinth,
-// which is why after that it waits to be asked.
+// activate reports the dependencies the first time only, since mods that record none are looked up on Modrinth.
 func (s *depsScreen) activate() tea.Cmd {
 	if s.ran || s.running() {
 		return nil
@@ -113,7 +106,6 @@ func (s *depsScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// loadedStatus says what was found that needs doing something about.
 func (s *depsScreen) loadedStatus() status {
 	r := s.report
 	switch {
@@ -154,7 +146,6 @@ func (s *depsScreen) updateKey(msg tea.KeyPressMsg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// dependencyReport is the lines that say what the mods depend on, for a width.
 func dependencyReport(r *modrinth.DependencyReport) func(width int) []string {
 	return func(width int) []string {
 		var out []string
@@ -165,7 +156,6 @@ func dependencyReport(r *modrinth.DependencyReport) func(width int) []string {
 				if !d.InPack {
 					missing := ui.Warning
 					if d.Kind == "required" {
-						// Only a dependency that is required is a problem when it is missing
 						missing = ui.Error
 					}
 					status = missing.Sprint("missing")
@@ -181,7 +171,6 @@ func dependencyReport(r *modrinth.DependencyReport) func(width int) []string {
 	}
 }
 
-// styleKind shows how a dependency is needed, as "packwiz modrinth deps" does.
 func styleKind(kind string) string {
 	tag := "[" + kind + "]"
 	switch kind {

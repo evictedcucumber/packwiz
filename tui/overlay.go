@@ -54,8 +54,8 @@ var (
 	keyPageDown = key.NewBinding(key.WithKeys("pgdown"))
 )
 
-// picker asks who to relate config files to: the pack, its mod loader and the mods. They are a list to choose from, that can be filtered by typing
-// part of a name, and the files can be claimed one by one or as the folders that they are in.
+// picker asks who to relate config files to (the pack, its loader or a mod) from a filterable list, claiming the files one
+// by one or by folder.
 type picker struct {
 	// subjects are the files being related: paths relative to the pack, as the index has them
 	subjects  []string
@@ -86,8 +86,8 @@ type pickerEntry struct {
 	owner owner
 	// score is how well the filter matched, which is what the list is in the order of while there is one
 	score int
-	// namePositions and slugPositions are the characters of the mod's name and of its slug that the filter matched, as
-	// indexes of their runes, to show them. The slug is only shown when it was matched.
+	// namePositions and slugPositions are the rune indexes the filter matched, for highlighting; the slug is shown only when
+	// matched.
 	namePositions, slugPositions []int
 }
 
@@ -126,9 +126,8 @@ func (p *picker) canChooseScope() bool {
 	return !slices.Equal(p.files, p.folders)
 }
 
-// refilter finds the owners that the filter matches, and puts the cursor at the first. With nothing typed that is every
-// owner in the order they are in; with a filter it is those that it matches fuzzily, the best match first, and of matches
-// that are as good the shorter name, as fzf orders them.
+// refilter keeps the owners the filter matches fuzzily, best first (the shorter name wins ties, as in fzf), or all of them
+// if it is empty, and puts the cursor on the first.
 func (p *picker) refilter() {
 	q := fuzzy.Parse(p.filter.String())
 	p.visible = p.visible[:0]
@@ -230,7 +229,7 @@ func (p *picker) update(msg tea.Msg) (overlay, overlayResult) {
 	return p, overlayOpen
 }
 
-// move applies a key that moves the cursor, and reports whether it was one.
+// moveKey applies a key that moves the cursor, and reports whether it was one.
 func (p *picker) moveKey(msg tea.KeyPressMsg) bool {
 	switch {
 	case key.Matches(msg, keyMoveUp):
@@ -421,8 +420,7 @@ func (u *unrelatePrompt) setSize(width, height int) {
 
 func (u *unrelatePrompt) view() []string {
 	lines := []string{ui.Bold.Sprint("Remove from " + u.owner.name + "'s config-files?"), ""}
-	// A file can be claimed by an entry for each folder it is in as well as its own, which is more than a small
-	// terminal has room for: what doesn't fit is counted, as all of it is removed
+	// More entries than fit are counted, as all of them are removed.
 	room := max(u.height-2-len(lines), 1)
 	if len(u.lines) <= room {
 		lines = append(lines, u.lines...)

@@ -12,9 +12,6 @@ import (
 	"github.com/evictedcucumber/packwiz/modrinth"
 )
 
-// The add screen is "packwiz modrinth add": give it the address of a project's page on Modrinth, or its slug, or search for
-// it by name, and it says what adding it would do, which mods it needs, and asks.
-
 var (
 	keyAddSearch      = key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "search/add"))
 	keyAddEdit        = key.NewBinding(key.WithKeys("/", "i"), key.WithHelp("/", "type"))
@@ -41,26 +38,22 @@ var addKinds = []struct{ kind, name string }{
 // addReleaseTypes are what r goes through: what the pack says by default, and then the least stable version to accept.
 var addReleaseTypes = []string{"", core.ReleaseTypeRelease, core.ReleaseTypeBeta, core.ReleaseTypeAlpha}
 
-// addSearchedMsg is the answer to a search.
 type addSearchedMsg struct {
 	query   string
 	results *modrinth.SearchResults
 	err     error
 }
 
-// addPlannedMsg is what adding a project would do.
 type addPlannedMsg struct {
 	plan *modrinth.AddPlan
 	err  error
 }
 
-// addDoneMsg is a project having been added, or having failed to be.
 type addDoneMsg struct {
 	result *modrinth.AddResult
 	err    error
 }
 
-// addScreen looks for projects and adds them.
 type addScreen struct {
 	page
 	backend addBackend
@@ -109,7 +102,6 @@ func (s *addScreen) setSize(width, height int) {
 	s.scroll.clamp(s.resultCount(), s.listHeight())
 }
 
-// listHeight is how many results are shown: what is left of the body under the line that has the query.
 func (s *addScreen) listHeight() int { return max(s.bodyHeight()-2, 1) }
 
 func (s *addScreen) resultCount() int {
@@ -119,7 +111,6 @@ func (s *addScreen) resultCount() int {
 	return len(s.results.Found)
 }
 
-// current is the result the cursor is on.
 func (s *addScreen) current() (modrinth.Found, bool) {
 	if s.results == nil || s.scroll.cursor >= len(s.results.Found) {
 		return modrinth.Found{}, false
@@ -127,7 +118,6 @@ func (s *addScreen) current() (modrinth.Found, bool) {
 	return s.results.Found[s.scroll.cursor], true
 }
 
-// releaseType is the release type that was picked, or "" for the pack's.
 func (s *addScreen) releaseType() string { return addReleaseTypes[s.release] }
 
 func (s *addScreen) update(msg tea.Msg) (screen, tea.Cmd) {
@@ -194,7 +184,6 @@ func (s *addScreen) updateKey(msg tea.KeyPressMsg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// moveResults moves the cursor through the results if the key is one that does, and says whether it was.
 func (s *addScreen) moveResults(msg tea.KeyPressMsg) bool {
 	n, h := s.resultCount(), s.listHeight()
 	switch {
@@ -216,7 +205,6 @@ func (s *addScreen) moveResults(msg tea.KeyPressMsg) bool {
 	return true
 }
 
-// updateTyping handles a key while the query is being typed.
 func (s *addScreen) updateTyping(msg tea.KeyPressMsg) (screen, tea.Cmd) {
 	switch {
 	case key.Matches(msg, keyAddLeave):
@@ -252,8 +240,7 @@ func (s *addScreen) nextRelease() {
 	}
 }
 
-// enter does what the query and the results ask for: adds a project whose address was typed, or the result the cursor is on
-// if it is for what is typed, or else searches for what is typed.
+// enter adds a typed address, or the result under the cursor if it is for the typed text, or else searches.
 func (s *addScreen) enter() (screen, tea.Cmd) {
 	text := strings.TrimSpace(s.query.String())
 	switch {
@@ -277,7 +264,6 @@ func (s *addScreen) startSearch(text string) (screen, tea.Cmd) {
 	})
 }
 
-// startPlanOfResult works out what adding the result under the cursor would do.
 func (s *addScreen) startPlanOfResult() (screen, tea.Cmd) {
 	found, ok := s.current()
 	if !ok {
@@ -298,7 +284,6 @@ func (s *addScreen) startPlan(ref string) (screen, tea.Cmd) {
 	})
 }
 
-// planned says what adding the project would do, and asks whether to.
 func (s *addScreen) planned(msg addPlannedMsg) (screen, tea.Cmd) {
 	if msg.err != nil {
 		s.status = errorStatus(msg.err)
@@ -318,7 +303,6 @@ func (s *addScreen) planned(msg addPlannedMsg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// addTitle is the question that is asked about a plan.
 func addTitle(plan *modrinth.AddPlan) string {
 	if plan.Existing != nil {
 		return "Update " + plan.Project + "?"
@@ -326,7 +310,6 @@ func addTitle(plan *modrinth.AddPlan) string {
 	return "Add " + plan.Project + "?"
 }
 
-// addLines say what adding a project would do.
 func addLines(plan *modrinth.AddPlan) []string {
 	lines := []string{
 		ui.Bold.Sprint(plan.Project) + " " + plan.Version + ui.Muted.Sprintf(" (%s)", plan.ReleaseType),
@@ -352,8 +335,7 @@ func addLines(plan *modrinth.AddPlan) []string {
 	return lines
 }
 
-// addConfirm is the question of whether to add a project. It is a yes or no, with one more answer when the project has
-// dependencies: to add it without them.
+// addConfirm is a yes/no, plus "d" to add without dependencies when it has any.
 type addConfirm struct {
 	confirmBox
 	dependencies bool
@@ -398,7 +380,6 @@ func (s *addScreen) updateOverlay(msg tea.Msg) (screen, tea.Cmd) {
 	})
 }
 
-// done says what adding did, and gets the screen ready for the next project.
 func (s *addScreen) done(msg addDoneMsg) (screen, tea.Cmd) {
 	if msg.err != nil {
 		s.status = errorStatus(msg.err)
@@ -441,7 +422,6 @@ func (s *addScreen) summary() string {
 	return spread(left, ui.Muted.Sprint(s.scroll.position(s.resultCount())), s.width)
 }
 
-// hint is what the status line says when nothing has been done.
 func (s *addScreen) hint() string {
 	if s.typing {
 		return ui.Muted.Sprint("Type a name to search for, or paste the address of a project on Modrinth, then press enter")
@@ -500,7 +480,6 @@ func (s *addScreen) renderResult(f modrinth.Found, selected bool) string {
 	return line
 }
 
-// padLeft adds spaces before s until it is width columns wide.
 func padLeft(s string, width int) string {
 	if w := ansi.StringWidth(s); w < width {
 		return strings.Repeat(" ", width-w) + s

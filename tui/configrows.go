@@ -29,7 +29,6 @@ func (f stateFilter) String() string {
 	return "all"
 }
 
-// next is the filter that follows f when it is cycled through: all, valid, invalid, missing, and back to all.
 func (f stateFilter) next() stateFilter {
 	return (f + 1) % 4
 }
@@ -38,13 +37,11 @@ func (f stateFilter) showsValid() bool   { return f == allStates || f == validSt
 func (f stateFilter) showsInvalid() bool { return f == allStates || f == invalidState }
 func (f stateFilter) showsMissing() bool { return f == allStates || f == missingState }
 
-// rowKind is what a row of the config screen's tree is.
 type rowKind int
 
 const (
 	// groupRow is the heading of a mod, or of the files nothing claims
 	groupRow rowKind = iota
-	// fileRow is a tracked file
 	fileRow
 	// missingRow is an entry of a mod's config-files that matches no tracked file
 	missingRow
@@ -56,33 +53,27 @@ const invalidGroup = "(invalid)"
 
 // row is a line of the config screen's tree.
 type row struct {
-	kind rowKind
-	// group is the id of the group the row is in, or is the heading of
+	kind  rowKind
 	group string
 	// owner is who claims the row's file, or the group is for: of kind ownerNone in the group of files nothing claims
 	owner owner
-	// path is the file of a fileRow, or the config-files entry of a missingRow (written as it is in the mod's file)
+	// path is the file of a fileRow, or the config-files entry of a missingRow
 	path string
 
-	// While there is a search, score is how well a file's row matched it, and positions are the characters of its path
-	// that matched, as indexes of its runes, or for a group's row the characters of its title (the words that matched a
-	// file by the name of the group it is in), to show them.
+	// While searching: score and the matched rune indexes (of path, or title for a group)
 	score     int
 	positions []int
 
 	// The rest is for a groupRow
 	title string
 	// files are the files in the group that the state filter shows, whether or not the group is folded
-	files []string
-	// count is how many rows the group has when it isn't folded
+	files  []string
 	count  int
 	folded bool
 
-	// last is whether the row is the last of its group, which decides how it is drawn
 	last bool
 }
 
-// rowKey identifies a row, so that the cursor can stay on it when the rows are built again.
 type rowKey struct {
 	kind  rowKind
 	group string
@@ -93,17 +84,9 @@ func (r row) key() rowKey {
 	return rowKey{r.kind, r.group, r.path}
 }
 
-// buildRows makes the rows of the tree that "packwiz config list" prints: a group for the pack and for its mod loader, if
-// they claim anything, then one for each mod, with what it claims (files that are tracked, then entries that match none),
-// then the files that nothing claims. Only what filter shows is in it, and a group with nothing to show is left out, as it
-// is in the command. The rows of a group that is folded are left out and the group is marked, as its files are still its
-// own.
-//
-// With something to search for in search, what is in it is also only what matches, fuzzily (see package fuzzy): each word
-// of it has to be in the path of a file or entry, or in the name of the group it is in, so "sodium json" finds the json
-// files of Sodium, and "sodium" alone all of its files. A group is there if a file in it is, and the files it stands for
-// are those. No group is folded while there is a search, as a file that matches would be hidden in it, and the tree comes
-// back as it was when the search is gone.
+// buildRows makes the rows of the tree that "packwiz config list" prints, keeping only what filter and search match.
+// Folded groups hide their rows but keep their files. Nothing is folded while searching, so a match isn't hidden.
+// Each word of the search must be in a row's path or in the name of its group, so "sodium json" finds Sodium's json files.
 func buildRows(tree core.ConfigFileTree, filter stateFilter, folded map[string]bool, search fuzzy.Query) []row {
 	var rows []row
 	searching := !search.Empty()
@@ -165,7 +148,6 @@ func searchRows(children []row, title string, search fuzzy.Query) (matched []row
 	return matched, slices.Compact(titlePositions)
 }
 
-// appendGroup adds a group's heading and its children to rows, unless it has no children.
 func appendGroup(rows []row, heading row, children []row, folded bool) []row {
 	if len(children) == 0 {
 		return rows
@@ -185,9 +167,7 @@ func appendGroup(rows []row, heading row, children []row, folded bool) []row {
 	return append(rows, children...)
 }
 
-// stateCounts is how many config files are in each state.
 type stateCounts struct {
-	// valid is how many files are claimed, counting a file that more than one owner claims once for each
 	valid, invalid, missing int
 }
 

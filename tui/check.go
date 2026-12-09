@@ -10,9 +10,6 @@ import (
 	"github.com/evictedcucumber/packwiz/modrinth"
 )
 
-// The check screen is "packwiz validate" and "packwiz fix" on one screen: what is wrong with the pack, by mod, and a key
-// that works out what could be fixed, shows it and asks.
-
 var (
 	keyRecheck = key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "check again"))
 	keyFix     = key.NewBinding(key.WithKeys("f"), key.WithHelp("f", "fix what can be fixed"))
@@ -20,25 +17,21 @@ var (
 
 var checkKeys = []key.Binding{keyFix, keyRecheck, keyUp, keyTop}
 
-// checkDoneMsg is the answer to checking the pack.
 type checkDoneMsg struct {
 	check *modrinth.Check
 	err   error
 }
 
-// fixesPlannedMsg is the answer to working out what could be fixed.
 type fixesPlannedMsg struct {
 	fixes *modrinth.Fixes
 	err   error
 }
 
-// fixesAppliedMsg is the fixes having been made, or having failed.
 type fixesAppliedMsg struct {
 	changed int
 	err     error
 }
 
-// checkScreen checks the pack and fixes what it can.
 type checkScreen struct {
 	page
 	backend checkBackend
@@ -61,8 +54,7 @@ func (s *checkScreen) title() string { return "Check" }
 
 func (s *checkScreen) about() string { return "find what is wrong with the pack, and fix it" }
 
-// activate checks the pack the first time the screen is shown. After that it shows what it found, which is checked again
-// when asked to: the pack may have changed, but checking it asks the network.
+// activate checks the pack the first time only; checking again asks the network, so it waits to be asked.
 func (s *checkScreen) activate() tea.Cmd {
 	if s.ran || s.running() {
 		return nil
@@ -131,7 +123,6 @@ func (s *checkScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// checkStatus says what checking found, after what fixing did if it was just done.
 func (s *checkScreen) checkStatus() status {
 	c := s.check
 	var st status
@@ -172,7 +163,6 @@ func (s *checkScreen) updateKey(msg tea.KeyPressMsg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// startPlan works out what could be fixed.
 func (s *checkScreen) startPlan() (screen, tea.Cmd) {
 	if s.running() {
 		return s, nil
@@ -188,7 +178,6 @@ func (s *checkScreen) startPlan() (screen, tea.Cmd) {
 	})
 }
 
-// planned shows what could be fixed and asks whether to fix it.
 func (s *checkScreen) planned(msg fixesPlannedMsg) (screen, tea.Cmd) {
 	switch {
 	case msg.err != nil:
@@ -207,7 +196,6 @@ func (s *checkScreen) planned(msg fixesPlannedMsg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// fixLines describe the changes that fixing would make, by file.
 func fixLines(f *modrinth.Fixes) []string {
 	var lines []string
 	for _, skipped := range f.Skipped {
@@ -244,7 +232,6 @@ func (s *checkScreen) updateOverlay(msg tea.Msg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// checkReport is the lines that say what was found, by mod, for a width.
 func checkReport(c *modrinth.Check) func(width int) []string {
 	return func(width int) []string {
 		var out []string
@@ -273,7 +260,6 @@ func checkReport(c *modrinth.Check) func(width int) []string {
 				}
 			}
 		}
-		// What separates one mod from the next isn't needed after the last
 		for len(out) > 0 && out[len(out)-1] == "" {
 			out = out[:len(out)-1]
 		}

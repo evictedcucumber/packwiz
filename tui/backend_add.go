@@ -6,7 +6,7 @@ import (
 )
 
 // addBackend is what the add screen needs of the pack and of Modrinth: looking for a project, working out what adding one
-// would do, and doing it. Each reads the pack when it is called, as the other backends do.
+// would do, and doing it.
 type addBackend interface {
 	// search looks for projects of a kind that suit the pack by what they are called.
 	search(query, kind string) (*modrinth.SearchResults, error)

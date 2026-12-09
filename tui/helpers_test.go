@@ -13,7 +13,6 @@ import (
 	"github.com/evictedcucumber/packwiz/internal/ui"
 )
 
-// writeFile writes a file of the pack under test, making its folder if it needs one.
 func writeFile(t *testing.T, name, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
@@ -68,7 +67,6 @@ func setUpPack(t *testing.T) {
 	}
 }
 
-// addMod adds a mod to the pack that setUpPack made, and refreshes the index so that it is in the pack.
 func addMod(t *testing.T, slug, name string) {
 	t.Helper()
 	writeMod(t, slug, name, "", "")
@@ -77,7 +75,6 @@ func addMod(t *testing.T, slug, name string) {
 	}
 }
 
-// newConfig makes a config screen on the pack that setUpPack made, as big as a terminal is likely to be.
 func newConfig(t *testing.T) *configScreen {
 	t.Helper()
 	setUpPack(t)
@@ -131,8 +128,7 @@ func keyMsg(t *testing.T, name string) tea.KeyPressMsg {
 	return tea.KeyPressMsg{}
 }
 
-// feed sends a message to a screen, and then what the commands it starts come back with, and theirs in turn, as Bubble
-// Tea runs a program. A command that returns nothing ends it, and one that starts several (a batch) is all run.
+// feed sends msg to the screen, then runs the commands that come back (batches included), as Bubble Tea does.
 func feed(t *testing.T, s screen, msg tea.Msg) {
 	t.Helper()
 	queue := []tea.Msg{msg}
@@ -161,7 +157,6 @@ func feed(t *testing.T, s screen, msg tea.Msg) {
 	}
 }
 
-// press presses keys on a screen, one after another, running whatever they start.
 func press(t *testing.T, s screen, keys ...string) {
 	t.Helper()
 	for _, k := range keys {
@@ -169,7 +164,6 @@ func press(t *testing.T, s screen, keys ...string) {
 	}
 }
 
-// typeText types text, a key for each character.
 func typeText(t *testing.T, s screen, text string) {
 	t.Helper()
 	for _, r := range text {
@@ -181,7 +175,6 @@ func typeText(t *testing.T, s screen, text string) {
 	}
 }
 
-// lines are the lines of what a screen draws, without trailing spaces.
 func lines(view string) []string {
 	out := strings.Split(view, "\n")
 	for i := range out {
@@ -213,7 +206,6 @@ func tree(t *testing.T, s *configScreen) []string {
 	return out
 }
 
-// cursorRow is what the cursor is on, as drawn.
 func cursorRow(t *testing.T, s *configScreen) string {
 	t.Helper()
 	for _, l := range lines(s.view()) {
@@ -225,13 +217,11 @@ func cursorRow(t *testing.T, s *configScreen) string {
 	return ""
 }
 
-// statusOf is the last line of a screen, which says what was done.
 func statusOf(s screen) string {
 	all := lines(s.view())
 	return all[len(all)-1]
 }
 
-// claims reads what a mod's config-files has in it, from its metadata file.
 func claims(t *testing.T, slug string) []string {
 	t.Helper()
 	mod, err := core.LoadMod("mods/" + slug + ".pw.toml")
@@ -244,8 +234,7 @@ func claims(t *testing.T, slug string) []string {
 	return *mod.ConfigFiles
 }
 
-// assertIndexIsConsistent checks that what was written to the pack leaves its index and pack file as a refresh would:
-// each file's hash is what it is now and the pack records the index's, so nothing that was changed was left out.
+// assertIndexIsConsistent checks that a refresh would leave index.toml and pack.toml unchanged.
 func assertIndexIsConsistent(t *testing.T) {
 	t.Helper()
 	indexBefore, err := os.ReadFile("index.toml")
@@ -319,8 +308,7 @@ func fakeOwner(name, slug string, configFiles ...string) owner {
 	return modOwner(fakeMod(name, slug, configFiles...))
 }
 
-// withLoader makes the pack that setUpPack made have the mod loader neoforge, which the pack and its loader are
-// owners of config files of.
+// withLoader gives the pack the mod loader neoforge, an owner of config files alongside the pack.
 func withLoader(t *testing.T) {
 	t.Helper()
 	pack, err := core.LoadPack()
@@ -343,13 +331,11 @@ func packToml(t *testing.T) map[string][]string {
 	return pack.ConfigFiles
 }
 
-// readFileQuiet reads a file as text, for a test that compares it.
 func readFileQuiet(name string) (string, error) {
 	data, err := os.ReadFile(name)
 	return string(data), err
 }
 
-// mustLoad loads what the config screen shows, for a test that needs some of it.
 func mustLoad(t *testing.T) configData {
 	t.Helper()
 	data, err := packBackend{}.load()
@@ -359,13 +345,11 @@ func mustLoad(t *testing.T) configData {
 	return data
 }
 
-// windowSize is the message that tells a program how big its terminal is.
 func windowSize(width, height int) tea.WindowSizeMsg {
 	return tea.WindowSizeMsg{Width: width, Height: height}
 }
 
-// stubUpdater is a source of updates that says what a test tells it to of each mod, for a mod with an [update.stub]
-// table. What it finds for a mod it doesn't mention is that it is up to date.
+// stubUpdater is an updater for mods with an [update.stub] table; a mod it isn't told about is up to date.
 type stubUpdater struct {
 	// checks are what it says of each mod, by its name
 	checks map[string]core.UpdateCheck
@@ -401,7 +385,6 @@ func (u *stubUpdater) DoUpdate(mods []*core.Mod, state []interface{}) error {
 	return nil
 }
 
-// useUpdater makes the updater the source of updates for mods that have an [update.stub] table, for the test.
 func useUpdater(t *testing.T, u *stubUpdater) *stubUpdater {
 	t.Helper()
 	core.Updaters["stub"] = u
@@ -409,7 +392,6 @@ func useUpdater(t *testing.T, u *stubUpdater) *stubUpdater {
 	return u
 }
 
-// stubTable is what a mod's metadata file needs to be updated by the stub updater, for writeMod's extra.
 const stubTable = "\n[update]\n[update.stub]\nid = \"x\"\n"
 
 // writeModAt writes a mod whose metadata file has the given lines at the top, which can be any of its fields: a side, or
@@ -433,7 +415,6 @@ func modLines(t *testing.T, s *modsScreen) []string {
 	return body
 }
 
-// newMods makes a mods screen on the pack that setUpPack made, with the pack read.
 func newMods(t *testing.T) *modsScreen {
 	t.Helper()
 	setUpPack(t)
@@ -448,7 +429,6 @@ func modsOn(t *testing.T, backend modsBackend) *modsScreen {
 	return s
 }
 
-// newUpdates makes an updates screen on the pack that is in the working directory.
 func newUpdates(t *testing.T) *updatesScreen {
 	t.Helper()
 	s := newUpdatesScreen(packBackend{})
@@ -474,7 +454,6 @@ func setUpUpdatable(t *testing.T) *stubUpdater {
 	return u
 }
 
-// body is what a screen draws between its summary and its status, without the blank lines after it.
 func body(t *testing.T, s screen) []string {
 	t.Helper()
 	all := lines(s.view())
@@ -485,7 +464,6 @@ func body(t *testing.T, s screen) []string {
 	return out
 }
 
-// mustRemove deletes a file of the pack under test.
 func mustRemove(t *testing.T, name string) {
 	t.Helper()
 	if err := os.Remove(name); err != nil {

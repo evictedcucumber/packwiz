@@ -20,8 +20,8 @@ type screen interface {
 	// setSize tells the screen how much room it has, which it is told before it is drawn and whenever that changes, for
 	// every screen and not only the one that is shown
 	setSize(width, height int)
-	// update is given every message that isn't a key or a paste that another screen is the one for: what a job that a
-	// screen started comes back with is for that screen, whichever is shown when it does
+	// update is given every message that isn't a key or a paste: what a job comes back with is for the screen that started
+	// it, shown or not
 	update(tea.Msg) (screen, tea.Cmd)
 	// view draws the screen in the room it was given: exactly that many lines, each no wider
 	view() string
@@ -65,8 +65,7 @@ type app struct {
 	help   bool
 	// notice is something the footer says instead of the keys, until the next key is pressed
 	notice string
-	// opened, if it is set, is how to open the rest of the interface once a pack has been made, as the app is opened without
-	// one: it returns what the pack is called and the screens that work on it
+	// opened, if set, opens the rest of the interface once a pack has been made: it returns the pack's name and its screens
 	opened func() (pack string, screens []screen, err error)
 
 	width, height int
@@ -226,8 +225,7 @@ func (a *app) header() string {
 	return clip(line, a.width)
 }
 
-// tabs is the row of the screens, with the one that is shown picked out: in brackets, as well as in bold. There may not
-// be room for the names of all of them, and then the others are only their numbers.
+// tabs is the row of screens with the current one in brackets and bold; if the names don't fit, the others are only numbers.
 func (a *app) tabs() string {
 	current := a.index()
 	build := func(compact bool) string {

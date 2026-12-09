@@ -46,7 +46,7 @@ func (o owner) key() string {
 	return "(owner:" + o.id + ")"
 }
 
-// note says what kind of owner it is when that isn't the obvious, which it is for a mod.
+// note says what kind of owner it is or "" for a mod, where it is obvious.
 func (o owner) note() string {
 	switch o.kind {
 	case ownerPack:

@@ -11,26 +11,24 @@ import (
 
 // The overview is what the TUI opens on: what the pack is, what is in it, and where to go from here.
 
-// overviewLoadedMsg is what the pack is having been read.
+// overviewLoadedMsg carries the pack as read.
 type overviewLoadedMsg struct {
 	data overviewData
 	err  error
 }
 
-// overviewRefreshedMsg is the index having been refreshed, or having failed to be.
 type overviewRefreshedMsg struct {
 	notices []string
 	err     error
 }
 
-// guideEntry is a screen, and what it is for, in the overview's list of where to go.
 type guideEntry struct {
 	number int
 	title  string
 	about  string
 }
 
-// describer is what a screen implements to say what it is for, in a few words, for the overview's guide.
+// describer lets a screen say what it is for, for the guide.
 type describer interface {
 	about() string
 }
@@ -46,7 +44,6 @@ func guideFor(screens []screen) []guideEntry {
 	return guide
 }
 
-// overviewScreen shows the pack.
 type overviewScreen struct {
 	page
 	backend overviewBackend

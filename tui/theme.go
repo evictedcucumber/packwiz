@@ -76,8 +76,7 @@ func spread(left, right string, width int) string {
 	return left + strings.Repeat(" ", gap) + right
 }
 
-// hints shows key bindings as "key description" pairs, as many as fit in width columns with more still to be shown
-// once there is no room for the rest, which the caller ends with.
+// hints shows key bindings as "key description" pairs, as many as fit in width columns; the rest are dropped.
 func hints(bindings []key.Binding, width int) string {
 	var b strings.Builder
 	used := 0
@@ -179,7 +178,8 @@ func wrap(text string, width int, indent string) []string {
 	if ansi.StringWidth(text) <= width || width <= indentWidth+1 {
 		return []string{text}
 	}
-	// The first line has the room the others have less their indent, so wrap to that and indent what follows
+	// The first line may use the full width and the others have width less their indent, so wrap
+	// to that and indent what follows
 	first, rest := splitFirst(ansi.Wrap(text, width, ""))
 	if rest == "" {
 		return []string{first}

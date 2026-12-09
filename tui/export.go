@@ -12,8 +12,7 @@ import (
 	"github.com/evictedcucumber/packwiz/modrinth"
 )
 
-// The export screen is "packwiz modrinth export": it says where the pack is exported to and how, exports it (or its server
-// pack), and shows what went into it.
+// The export screen is "packwiz modrinth export".
 
 var (
 	keyExport       = key.NewBinding(key.WithKeys("enter", "e"), key.WithHelp("enter", "export"))
@@ -25,7 +24,6 @@ var (
 
 var exportKeys = []key.Binding{keyExport, keyExportFile, keyExportServer, keyExportBisect, keyExportDomain, keyUp, keyTop}
 
-// exportMode is what the pack is exported as.
 type exportMode int
 
 const (
@@ -34,37 +32,31 @@ const (
 	modeBisect
 )
 
-// exportInfoMsg is what the pack, and its server pack, would be exported to.
 type exportInfoMsg struct {
 	names exportNames
 	err   error
 }
 
-// exportedMsg is the pack having been exported, or having failed to be.
 type exportedMsg struct {
 	result *modrinth.ExportResult
 	err    error
 }
 
-// exportScreen exports the pack.
 type exportScreen struct {
 	page
 	backend exportBackend
 
-	// names are the files each kind of export goes to unless told another, and output is the file that was asked for, if
-	// one was
+	// output is the file asked for, if any
 	names  exportNames
 	output string
-	// restrict is whether files that aren't on the domains Modrinth allows are stored in the pack itself, as it is by default
+	// restrict stores files from domains Modrinth doesn't allow in the pack
 	restrict bool
-	// mode is whether it is the .mrpack, the server pack or the Bisect Hosting pack that is exported
-	mode exportMode
+	mode     exportMode
 
-	result *modrinth.ExportResult
-	doc    report
-	// pending is the options that the box that is open asks whether to export with
+	result  *modrinth.ExportResult
+	doc     report
 	pending *modrinth.ExportOptions
-	// choosing is whether the box that is open asks for the file, rather than whether to overwrite it
+	// choosing is whether the open box asks for the file, rather than whether to overwrite it
 	choosing bool
 }
 
@@ -93,7 +85,6 @@ func (s *exportScreen) keys() []key.Binding {
 	return exportKeys
 }
 
-// file is where the pack is exported to.
 func (s *exportScreen) file() string {
 	if s.output != "" {
 		return s.output
@@ -101,7 +92,7 @@ func (s *exportScreen) file() string {
 	return s.defaultFile()
 }
 
-// defaultFile is where the pack is exported to unless told another: the .mrpack or the server pack, whichever it is.
+// defaultFile is the default output: the .mrpack or the server pack.
 func (s *exportScreen) defaultFile() string {
 	switch s.mode {
 	case modeServer:
@@ -230,7 +221,6 @@ func (s *exportScreen) updateOverlay(msg tea.Msg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// exported shows what exporting made.
 func (s *exportScreen) exported(msg exportedMsg) {
 	if msg.err != nil {
 		s.status = errorStatus(msg.err)
@@ -241,7 +231,6 @@ func (s *exportScreen) exported(msg exportedMsg) {
 	s.status = successStatus("Exported to " + msg.result.Path)
 }
 
-// exportReport is the lines that say what went into the pack, for a width.
 func exportReport(r *modrinth.ExportResult) func(width int) []string {
 	return func(width int) []string {
 		var out []string
@@ -269,7 +258,6 @@ func exportReport(r *modrinth.ExportResult) func(width int) []string {
 	}
 }
 
-// settingsHeight is how many lines the settings take above what was exported.
 func (s *exportScreen) settingsHeight() int { return 5 }
 
 func (s *exportScreen) view() string {

@@ -10,8 +10,7 @@ import (
 	"github.com/evictedcucumber/packwiz/internal/ui"
 )
 
-// The updates screen is "packwiz update --all": it looks for an update to every mod, lists the ones it finds, and updates
-// those that are picked.
+// The updates screen is "packwiz update --all": it applies the updates that are picked.
 
 var (
 	keyCheck       = key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "look for updates"))
@@ -22,43 +21,35 @@ var (
 
 var updatesKeys = []key.Binding{keyCheck, keyUpdateApply, keyUpdatePick, keyUpdateAll, keyUp, keyTop}
 
-// updatesFoundMsg is the answer to looking for updates.
 type updatesFoundMsg struct {
 	found updatesFound
 	err   error
 }
 
-// updatesAppliedMsg is the updates having been made, or having failed.
 type updatesAppliedMsg struct {
 	outcome updateOutcome
 	err     error
 }
 
-// updatesRow is a line of the list: an update that can be picked, or something else that was found.
 type updatesRow struct {
 	// offer is set for an update
 	offer *updateOffer
 	// text is what is said of anything else, and kind how to style it
-	text string
-	kind statusKind
-	// heading is a line that names the rows after it
+	text    string
+	kind    statusKind
 	heading bool
 }
 
-// updatesScreen looks for updates and makes them.
 type updatesScreen struct {
 	page
 	backend updatesBackend
 
-	// checked is whether updates have been looked for, as what is shown is said differently before that
 	checked bool
 	found   updatesFound
-	// picked are the updates that will be made, by the path of the mod's metadata file
-	picked map[string]bool
+	picked  map[string]bool
 
-	rows   []updatesRow
-	scroll scroller
-	// pending are the updates that the box that is open asks whether to make
+	rows    []updatesRow
+	scroll  scroller
 	pending []updateOffer
 }
 
@@ -85,7 +76,6 @@ func (s *updatesScreen) setSize(width, height int) {
 	s.scroll.clamp(len(s.rows), s.bodyHeight())
 }
 
-// rebuild makes the rows from what was found.
 func (s *updatesScreen) rebuild() {
 	var rows []updatesRow
 	for i := range s.found.offers {
@@ -112,7 +102,6 @@ func (s *updatesScreen) rebuild() {
 	s.scroll.clamp(len(rows), s.bodyHeight())
 }
 
-// prefixAll wraps each of items in a prefix and a suffix.
 func prefixAll(items []string, prefix, suffix string) []string {
 	out := make([]string, len(items))
 	for i, item := range items {
@@ -166,7 +155,6 @@ func (s *updatesScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// foundStatus says what looking for updates found.
 func (s *updatesScreen) foundStatus() status {
 	f := s.found
 	switch {
@@ -206,7 +194,6 @@ func (s *updatesScreen) updateKey(msg tea.KeyPressMsg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// pick picks the update the cursor is on, or unpicks it.
 func (s *updatesScreen) pick() {
 	if s.scroll.cursor >= len(s.rows) {
 		return
@@ -222,7 +209,6 @@ func (s *updatesScreen) pick() {
 	}
 }
 
-// pickAll picks every update, or if they all are picked, none.
 func (s *updatesScreen) pickAll() {
 	if len(s.picked) == len(s.found.offers) {
 		s.picked = map[string]bool{}
@@ -244,7 +230,6 @@ func (s *updatesScreen) startCheck() (screen, tea.Cmd) {
 	})
 }
 
-// openConfirm asks whether to make the updates that are picked.
 func (s *updatesScreen) openConfirm() (screen, tea.Cmd) {
 	if s.running() {
 		return s, nil

@@ -7,9 +7,8 @@ import (
 	"github.com/evictedcucumber/packwiz/internal/ui"
 )
 
-// page is what the screens have in common: how much room they have, the line they say what happened on, the job they have
-// running and the box that is open over them. A screen has one, and lays itself out with render: a line that sums up what
-// is shown, the lines of what is shown, and the status line.
+// page is what the screens have in common: their size, status line, running job and open box. A screen lays itself out
+// with render.
 type page struct {
 	worker
 
@@ -43,8 +42,7 @@ func (p *page) modal() bool { return p.overlay != nil }
 // working is whether a job is running, which the app waits for before it quits.
 func (p *page) working() bool { return p.running() }
 
-// routeOverlay gives a message to the box that is open, and closes it if it is done. It says whether there was a box,
-// and if it is done how it ended: a screen then does what the box was for.
+// routeOverlay gives msg to the open box and closes it when done. It reports whether there was a box and how it ended.
 func (p *page) routeOverlay(msg tea.Msg) (box overlay, result overlayResult, routed bool) {
 	if p.overlay == nil {
 		return nil, overlayOpen, false

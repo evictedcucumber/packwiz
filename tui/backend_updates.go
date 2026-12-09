@@ -49,8 +49,7 @@ type updateOutcome struct {
 	failed []string
 }
 
-// updatesBackend is what the updates screen needs of the pack: looking for what can be updated, and updating it. Each
-// reads the pack when it is called, as the other backends do.
+// updatesBackend is what the updates screen needs of the pack: looking for what can be updated, and updating it.
 type updatesBackend interface {
 	// findUpdates looks for an update to every mod in the pack, as "packwiz update --all" does. progress says which source
 	// is being asked, as that takes the time.

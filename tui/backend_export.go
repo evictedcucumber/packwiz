@@ -10,8 +10,8 @@ type exportBackend interface {
 	// defaultExportName is the file the pack is exported to if it isn't told another, as "packwiz modrinth export" names it,
 	// for each kind of export.
 	defaultExportName() (exportNames, error)
-	// exportPack exports the pack as a .mrpack, its server pack or its Bisect Hosting pack, as "packwiz modrinth export" does. progress says how
-	// many of the files are done.
+	// exportPack exports the pack as a .mrpack, its server pack or its Bisect Hosting pack, as "packwiz modrinth export" does.
+	// progress says how many of the files are done.
 	exportPack(options modrinth.ExportOptions, progress func(done, total int)) (*modrinth.ExportResult, error)
 }
 

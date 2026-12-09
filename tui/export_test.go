@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/viper"
 )
 
-// fakeExport is an exportBackend that says what a test tells it to, and records how it was asked to export.
 type fakeExport struct {
 	name    string
 	nameErr error
@@ -264,7 +263,6 @@ func TestExportDoesNotExportTwiceAtOnce(t *testing.T) {
 	feed(t, s, first())
 }
 
-// exportFixture makes the pack that the tests work on have a mod that can be downloaded from a Modrinth that serves it.
 func exportFixture(t *testing.T) {
 	t.Helper()
 	setUpPack(t)
