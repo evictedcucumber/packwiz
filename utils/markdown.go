@@ -9,10 +9,9 @@ import (
 	"github.com/spf13/viper"
 )
 
-// markdownCmd represents the markdown command
 var markdownCmd = &cobra.Command{
 	Use:     "markdown",
-	Short:   "Generate markdown documentation (that you might be reading right now!!)",
+	Short:   "Generate markdown documentation for every command",
 	Aliases: []string{"md"},
 	Args:    cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
@@ -42,6 +41,6 @@ func disableTag(cmd *cobra.Command) {
 func init() {
 	utilsCmd.AddCommand(markdownCmd)
 
-	markdownCmd.Flags().String("dir", ".", "The destination directory to save docs in")
+	markdownCmd.Flags().String("dir", ".", "Directory to write the docs to")
 	_ = viper.BindPFlag("utils.markdown.dir", markdownCmd.Flags().Lookup("dir"))
 }

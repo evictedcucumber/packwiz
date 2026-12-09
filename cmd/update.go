@@ -12,11 +12,10 @@ import (
 	"github.com/spf13/viper"
 )
 
-// UpdateCmd represents the update command
 var UpdateCmd = &cobra.Command{
 	Use:     "update [name]",
-	Short:   "Update an external file (or all external files) in the modpack",
-	Long:    "Update an external file, or all of them with --all.\n\n" + modRefHelp,
+	Short:   "Update a mod, or all of them with --all",
+	Long:    "Update a mod, or all of them with --all.\n\n" + modRefHelp,
 	Aliases: []string{"upgrade"},
 	Args:    cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
@@ -191,6 +190,6 @@ func StyleUpdate(update string) string {
 }
 
 func init() {
-	UpdateCmd.Flags().BoolP("all", "a", false, "Update all external files")
+	UpdateCmd.Flags().BoolP("all", "a", false, "Update all mods")
 	_ = viper.BindPFlag("update.all", UpdateCmd.Flags().Lookup("all"))
 }

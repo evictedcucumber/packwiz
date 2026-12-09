@@ -19,7 +19,6 @@ import (
 	"github.com/spf13/viper"
 )
 
-// initCmd represents the init command
 var initCmd = &cobra.Command{
 	Use:   "init",
 	Short: "Initialise a packwiz modpack",
@@ -27,7 +26,10 @@ var initCmd = &cobra.Command{
 
 It also writes a ` + core.FileCategoriesFile + ` with the categories that "packwiz commit" sorts files that packwiz
 doesn't track into (flake.nix as a dev file, README.md as docs, and so on), unless there is one already. Change it to
-suit the pack.`,
+suit the pack.
+
+Where a pack already is, it only checks pack.toml and its index, creating the index if it is missing; --reinit makes
+the pack again.`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		_, err := os.Stat(viper.GetString("pack-file"))
@@ -43,14 +45,12 @@ suit the pack.`,
 
 		name, err := cmd.Flags().GetString("name")
 		if err != nil || len(name) == 0 {
-			// Get current file directory name
 			wd, err := os.Getwd()
 			directoryName := "."
 			if err == nil {
 				directoryName = filepath.Base(wd)
 			}
 			if directoryName != "." && len(directoryName) > 0 {
-				// Turn directory name into a space-seperated proper name
 				name = packNameFromDirectory(directoryName)
 				name = initReadValue("Modpack name ["+name+"]: ", name)
 			} else {
@@ -183,8 +183,8 @@ func DefaultPackName() string {
 }
 
 // LoaderVersion is the version of a mod loader as a pack records it, given the one that was chosen for a Minecraft
-// version. NeoForge reused Forge's version-prefixing format (prefixed with the supported Minecraft version), but only
-// during the 1.20.1 days; they've since switched formats.
+// version. NeoForge for Minecraft 1.20.1 is recorded in Forge's format (prefixed with the Minecraft version); every
+// other version is recorded as chosen.
 func LoaderVersion(loader core.ModLoaderComponent, mcVersion, chosen string) string {
 	if loader.Name == "neoforge" && mcVersion == "1.20.1" {
 		return cmdshared.GetRawForgeVersion(chosen)
@@ -234,7 +234,6 @@ func createPack(np NewPack, quiet bool, indexCreated func(indexFile string)) (cr
 	}
 	_, err = os.Stat(indexFilePath)
 	if os.IsNotExist(err) {
-		// Create file
 		err = os.WriteFile(indexFilePath, []byte{}, 0644)
 		if err != nil {
 			return false, fmt.Errorf("Error creating index file: %s", err)
@@ -255,7 +254,6 @@ func createPack(np NewPack, quiet bool, indexCreated func(indexFile string)) (cr
 		}
 	}
 
-	// Create the pack
 	pack := core.Pack{
 		Name:       np.Name,
 		Author:     np.Author,
@@ -276,7 +274,6 @@ func createPack(np NewPack, quiet bool, indexCreated func(indexFile string)) (cr
 		pack.Versions[np.Loader] = np.LoaderVersion
 	}
 
-	// Refresh the index and pack
 	index, err := pack.LoadIndex()
 	if err != nil {
 		return created, err
@@ -311,7 +308,7 @@ func init() {
 	initCmd.Flags().String("modloader", "", "The mod loader to use (omit to define interactively)")
 	_ = viper.BindPFlag("init.modloader", initCmd.Flags().Lookup("modloader"))
 
-	// ok this is epic
+	// A version flag and a latest flag for each mod loader
 	for _, loader := range core.ModLoaders {
 		initCmd.Flags().String(loader.Name+"-version", "", "The "+loader.FriendlyName+" version to use (omit to define interactively)")
 		_ = viper.BindPFlag("init."+loader.Name+"-version", initCmd.Flags().Lookup(loader.Name+"-version"))

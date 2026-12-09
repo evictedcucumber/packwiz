@@ -9,11 +9,15 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// refreshCmd represents the refresh command
 var refreshCmd = &cobra.Command{
 	Use:   "refresh",
 	Short: "Refresh the index file",
-	Args:  cobra.NoArgs,
+	Long: `Refresh the index file to match the files in the pack's folder.
+
+A pack that has the Configured Defaults mod keeps its config, and any other default files, in its configureddefaults
+folder. Such a pack tracks only that folder and its metadata files; every other file that isn't a metadata file is left
+out of the index, and refresh says how many the index had. .packwizignore can't override this.`,
+	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		ui.Muted.Println("Loading modpack...")
 		pack, err := core.LoadPack()

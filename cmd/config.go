@@ -11,13 +11,11 @@ import (
 	"github.com/spf13/viper"
 )
 
-// configCmd represents the config command
 var configCmd = &cobra.Command{
 	Use:   "config",
 	Short: "Work with the pack's config files",
 }
 
-// configListCmd represents the config list command
 var configListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "Show which mod, mod loader or pack each config file belongs to",
@@ -122,7 +120,6 @@ What is tracked is what the index says, so run "packwiz refresh" after adding or
 	},
 }
 
-// configRelateCmd represents the config relate command
 var configRelateCmd = &cobra.Command{
 	Use:   "relate [--mod <mod>...] [--loader] [--pack] <config file/dir>...",
 	Short: "Record that mods, the mod loader or the pack own one or more config files or folders",
@@ -131,12 +128,10 @@ the mods given with --mod, to the pack's mod loader with --loader, and to the pa
 combination. A folder is given a trailing "/", to claim everything under it; running this again with the same arguments
 does nothing more.
 
---mod is its slug (unless it was renamed), the name of its .pw.toml file, or a path to that file, the same as
-"packwiz mr pin" takes, including a part of a name if that is no mod's (see "packwiz mr pin --help"); give it once per mod,
-and it is added to that file's config-files. A config
-file shared between several mods can be related to all of them in one command. --loader is for the loader's own files,
-such as NeoForge's config/neoforge-common.toml, and --pack for what belongs to no mod or loader, such as options.txt:
-both are added to pack.toml's [config-files], under "pack" or the name of the loader.
+--mod takes a mod as "packwiz mr pin" does (see "packwiz mr pin --help"); give it once per mod, and the file is added to
+that mod's config-files. A config file shared between several mods can be related to all of them in one command.
+--loader is for the loader's own files, such as NeoForge's config/neoforge-common.toml, and --pack for what belongs to
+no mod or loader, such as options.txt: both are added to pack.toml's [config-files], under "pack" or the name of the loader.
 
 <config file/dir> is a path to a file or folder that exists in the pack, from the current directory or the pack's root;
 if the pack keeps its files in a mod's own folder (see Configured Defaults), it is written as if that folder didn't

@@ -60,11 +60,10 @@ func pinMod(args []string, pinned bool) {
 	ui.Success.Printf("%s %s successfully!\n", ui.Bold.Sprint(args[0]), message)
 }
 
-// PinCmd represents the pin command
 var PinCmd = &cobra.Command{
 	Use:     "pin",
-	Short:   "Pin a file so it does not get updated automatically",
-	Long:    "Pin a file so it does not get updated automatically.\n\n" + modRefHelp,
+	Short:   "Pin a mod so it does not get updated automatically",
+	Long:    "Pin a mod so it does not get updated automatically.\n\n" + modRefHelp,
 	Aliases: []string{"hold"},
 	Args:    cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
@@ -72,11 +71,10 @@ var PinCmd = &cobra.Command{
 	},
 }
 
-// UnpinCmd represents the unpin command
 var UnpinCmd = &cobra.Command{
 	Use:     "unpin",
-	Short:   "Unpin a file so it receives updates",
-	Long:    "Unpin a file so it receives updates.\n\n" + modRefHelp,
+	Short:   "Unpin a mod so it receives updates",
+	Long:    "Unpin a mod so it receives updates.\n\n" + modRefHelp,
 	Aliases: []string{"unhold"},
 	Args:    cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {

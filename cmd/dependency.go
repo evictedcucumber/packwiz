@@ -60,7 +60,6 @@ func markModAsDependency(args []string, isDependency bool) {
 	ui.Success.Printf("%s %s successfully!\n", ui.Bold.Sprint(args[0]), message)
 }
 
-// MarkDependencyCmd represents the mark-dependency command
 var MarkDependencyCmd = &cobra.Command{
 	Use:   "mark-dependency",
 	Short: "Mark a mod as having been added as a dependency of another mod, rather than a main mod",
@@ -71,7 +70,6 @@ var MarkDependencyCmd = &cobra.Command{
 	},
 }
 
-// UnmarkDependencyCmd represents the unmark-dependency command
 var UnmarkDependencyCmd = &cobra.Command{
 	Use:   "unmark-dependency",
 	Short: "Mark a mod as a main mod, rather than a dependency of another mod",

@@ -18,16 +18,10 @@ which, and if several do none is, and they are listed. A path that isn't there i
 // maxCandidates is how many mods an error lists when what was typed matches several, before saying how many more
 const maxCandidates = 5
 
-// resolveMod finds the mod that a command was given, as "packwiz mr pin" and the others that take one are: by its slug, its
-// .pw.toml file name or a path to that file, as Index.FindMod does. A mod that is found that way is always the one.
-//
-// If there is none, what was typed is searched for, fuzzily, in the names and slugs of the mods (see
-// Index.SearchMods), so that a part of a name is enough: "sdm" is Sodium, and "sod ex" is Sodium Extra. If it matches
-// exactly one mod that is the mod, and matched says so, for the command to tell whoever typed it which was meant. If it
-// matches several none is chosen, as acting on the wrong mod is worse than asking again, and the error lists them.
-//
-// A reference that has a folder in it is a path, and a path that isn't there isn't a name to look for, so it is never
-// searched for.
+// resolveMod finds the mod a command was given: an exact slug, .pw.toml file name or path (Index.FindMod) is always
+// that mod, else the reference is searched for fuzzily. Exactly one match is returned as matched, for the caller to say
+// which was meant; several is an error listing them. A reference with a folder in it is a path and is never searched
+// for.
 func resolveMod(index core.Index, ref string) (path string, matched *core.ModMatch, err error) {
 	if path, ok := index.FindMod(ref); ok {
 		return path, nil, nil

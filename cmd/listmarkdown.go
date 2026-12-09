@@ -44,7 +44,7 @@ const otherSection = "Other"
 
 // sectionOf returns the title of the section that a metadata file is listed under, going by its folders: the first one
 // that packwiz puts a kind of file in, so that a subfolder of mods/, or a pack that keeps everything in a folder of its
-// own (--meta-folder-base), is still listed with the mods
+// own (a meta-folder-base), is still listed with the mods
 func sectionOf(file string) string {
 	dir := path.Dir(file)
 	if dir == "." {

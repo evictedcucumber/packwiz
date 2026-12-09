@@ -182,7 +182,7 @@ func TestPinAModByAPartOfItsNameSaysWhichItTook(t *testing.T) {
 	}
 }
 
-// Exactly as before when the name is exact: nothing is said about a match
+// An exact name is used without saying anything about a match
 func TestPinAModByItsSlugSaysNothingAboutAMatch(t *testing.T) {
 	setUpListFixture(t)
 	out := cmdtest.CaptureStdout(t, func() { PinCmd.Run(PinCmd, []string{"alpha"}) })

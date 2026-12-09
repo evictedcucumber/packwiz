@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/viper"
 )
 
-// rootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
 	Use:   "packwiz",
 	Short: "A command line tool for creating Minecraft modpacks",
@@ -54,7 +53,7 @@ func init() {
 	rootCmd.CompletionOptions.DisableDefaultCmd = true
 }
 
-// initConfig reads in config file and ENV variables if set.
+// initConfig loads the config, applies the colour mode and notes the config file in use.
 func initConfig() {
 	configFile := loadConfig()
 
@@ -90,7 +89,7 @@ func loadConfig() string {
 	return viper.ConfigFileUsed()
 }
 
-// applyColorIfSet sets when output is coloured if the flag, the environment or the config file says, without saying
+// applyColorIfSet sets when output is coloured if the environment or the config file says, without saying
 // anything if what they say is no mode: initConfig does that for a command that runs. It is for what is printed without
 // one (help, and errors in what a command was given).
 func applyColorIfSet() {

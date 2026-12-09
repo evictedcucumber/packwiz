@@ -141,10 +141,9 @@ var (
 	flagDefault = regexp.MustCompile(`\(default .*\)$`)
 )
 
-// styleUsage colours the parts of usage that make it easy to scan, when f is where it is going and that is a terminal:
-// the headings, the names of commands and of flags, and what is only there to be looked up. Text is only coloured, never
-// changed. What comes before the usage of a command, its description, is left as it is. The titles of groups of
-// commands are headings too, and commands are listed under them; they are only known to the command (see groupTitles).
+// styleUsage colours the headings, command names, flag names and defaults of usage when f is a terminal. Text is only
+// coloured, never changed; a command's description before its usage is left alone. Group titles are headings too, but
+// only the command knows them (see groupTitles).
 func styleUsage(text string, f *os.File, groups []string) string {
 	if !ui.EnabledFor(f) {
 		return text

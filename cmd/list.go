@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/viper"
 )
 
-// listCmd represents the list command
 var listCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List all the mods in the modpack",
@@ -24,28 +23,24 @@ With --side server the list is the server's, and is written to ` + core.ServerMo
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 
-		// Load pack
 		pack, err := core.LoadPack()
 		if err != nil {
 			ui.Error.Println(err)
 			os.Exit(1)
 		}
 
-		// Load index
 		index, err := pack.LoadIndex()
 		if err != nil {
 			ui.Error.Println(err)
 			os.Exit(1)
 		}
 
-		// Load mods
 		mods, err := index.LoadAllMods()
 		if err != nil {
 			ui.Error.Println(err)
 			os.Exit(1)
 		}
 
-		// Filter mods by main/dependency status
 		if viper.IsSet("list.only") {
 			only := viper.GetString("list.only")
 			if only != OnlyMain && only != OnlyDependencies {
@@ -55,7 +50,6 @@ With --side server the list is the server's, and is written to ` + core.ServerMo
 			mods = FilterByKind(mods, only)
 		}
 
-		// Filter mods by side
 		if viper.IsSet("list.side") {
 			side := viper.GetString("list.side")
 			if side != core.UniversalSide && side != core.ServerSide && side != core.ClientSide {
@@ -75,7 +69,6 @@ With --side server the list is the server's, and is written to ` + core.ServerMo
 			return
 		}
 
-		// Print mods
 		showKind := viper.GetBool("list.show-kind")
 		for _, mod := range mods {
 			line := mod.Name
@@ -137,7 +130,7 @@ func SortMods(mods []*core.Mod) {
 func init() {
 	rootCmd.AddCommand(listCmd)
 
-	listCmd.Flags().BoolP("version", "v", false, "Print name and version")
+	listCmd.Flags().BoolP("version", "v", false, "Print each mod's file name after its name")
 	_ = viper.BindPFlag("list.version", listCmd.Flags().Lookup("version"))
 	listCmd.Flags().StringP("side", "s", "", "Filter mods by side (e.g., client or server)")
 	_ = viper.BindPFlag("list.side", listCmd.Flags().Lookup("side"))

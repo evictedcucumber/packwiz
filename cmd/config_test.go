@@ -596,7 +596,7 @@ func TestConfigListStatesAppliesToThePackAndItsLoader(t *testing.T) {
 	for state, want := range map[string]string{
 		"valid":   "Pack\n└── options.txt\n\nNeoForge\n└── config/neoforge-common.toml\n\nAlpha Mod\n└── config/alpha.json\n",
 		"missing": "NeoForge\n└── config/neoforge-gone.toml (missing)\n",
-		// Only what nothing claims is invalid, which is less of it now that the pack claims options.txt
+		// Only what nothing claims is invalid
 		"invalid": "Invalid\n├── config/neoforge-client.toml\n└── config/orphan.json\n",
 	} {
 		t.Run(state, func(t *testing.T) {
