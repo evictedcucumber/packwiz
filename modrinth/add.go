@@ -11,14 +11,12 @@ import (
 	modrinthApi "github.com/evictedcucumber/packwiz/modrinth/api"
 )
 
-// "packwiz modrinth add" prints what it finds and asks questions as it goes, which an interface that has the terminal to
-// itself can't do. PlanAdd is the same work up to the point of changing the pack, with what it finds returned for the
-// interface to show and ask about, and Apply is the change: neither prints anything or asks anything.
+// PlanAdd and AddPlan.Apply are "packwiz modrinth add" without printing or asking: they return what the command would show.
 
 // AddOptions are what can be said about a project that is being added, besides which it is.
 type AddOptions struct {
-	// ReleaseType is the least stable kind of version to accept when looking for the latest (release, beta or alpha),
-	// which for a project the pack has is what it was added with, and for one it hasn't the pack's default, if it is empty
+	// ReleaseType is the least stable kind of version to accept (release, beta or alpha). If empty, a project already in
+	// the pack keeps the type it was added with and any other uses the pack's default.
 	ReleaseType string
 }
 
@@ -54,8 +52,7 @@ type AddPlan struct {
 	// Dependencies are the required projects that the pack doesn't have, at their latest versions, which can be added
 	// along with it
 	Dependencies []AddDependency
-	// Notices are what looking it up said along the way, in plain text, such as that it is a Fabric mod that runs through
-	// Sinytra Connector
+	// Notices are what looking it up said, in plain text.
 	Notices []string
 
 	plan *installPlan
@@ -150,8 +147,8 @@ type AddResult struct {
 	Notices []string
 }
 
-// Apply adds the project, or updates it if the pack has it, and with withDependencies the dependencies that were found
-// too. It works on the pack as it is now, so a project that has been added or pinned since it was planned is noticed.
+// Apply adds the project, or updates it if the pack has it, along with the dependencies if withDependencies. It reads the
+// pack again, so a project added, removed or pinned since planning is refused.
 func (p *AddPlan) Apply(withDependencies bool) (*AddResult, error) {
 	if p.Existing != nil && (p.Existing.UpToDate || p.Existing.Pinned) {
 		return nil, errors.New("there is nothing to do: " + p.Existing.Name + " is up to date or pinned")
@@ -231,8 +228,7 @@ type SearchResults struct {
 // searchLimit is how many projects a search returns, which is as many as fit on a screen.
 const searchLimit = 25
 
-// Search looks for projects of a kind that suit the pack by what they are called and say they are: for the game versions the
-// pack accepts and, for mods, for its mod loader. It needs the network.
+// Search finds projects of a kind that suit the pack's game versions and, for mods, its loader. It needs the network.
 func Search(pack core.Pack, index core.Index, query, kind string) (*SearchResults, error) {
 	facets := [][]string{{"project_type:" + kind}}
 

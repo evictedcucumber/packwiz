@@ -732,7 +732,7 @@ func TestAddWithVersionIDAlone(t *testing.T) {
 	}
 }
 
-// Giving the project as well, which used to be needed, still works
+// Giving the project ID as well as the version ID works
 func TestAddWithVersionIDAndProjectID(t *testing.T) {
 	setupPackFixture(t)
 	serveVersionByID(t)

@@ -27,11 +27,9 @@ func (u mrUpdateData) ToMap() (map[string]interface{}, error) {
 
 type mrUpdater struct{}
 
-// mrUpdater can look up the readable version numbers of the mods it manages
 var _ core.VersionResolver = mrUpdater{}
 
-// versionLookupBatchSize is how many versions are looked up in one request. They are listed in the URL, so a pack
-// with a great many mods mustn't put them all in one.
+// versionLookupBatchSize is how many versions go in one request URL.
 const versionLookupBatchSize = 100
 
 func (u mrUpdater) ParseUpdate(updateUnparsed map[string]interface{}) (interface{}, error) {
@@ -69,7 +67,7 @@ func (u mrUpdater) CheckUpdate(mods []*core.Mod, pack core.Pack) ([]core.UpdateC
 			continue
 		}
 
-		if *newVersion.ID == data.InstalledVersion { //The latest version from the site is the same as the installed one
+		if *newVersion.ID == data.InstalledVersion {
 			results[i] = core.UpdateCheck{UpdateAvailable: false}
 			continue
 		}
@@ -139,7 +137,6 @@ func applyVersion(mod *core.Mod, version *modrinthApi.Version, file *modrinthApi
 	return nil
 }
 
-// modrinthUpdateData returns the Modrinth update data of a mod, and whether it has any (i.e. is managed by Modrinth)
 func modrinthUpdateData(mod *core.Mod) (mrUpdateData, bool) {
 	raw, ok := mod.GetParsedUpdateData("modrinth")
 	if !ok {
@@ -149,8 +146,6 @@ func modrinthUpdateData(mod *core.Mod) (mrUpdateData, bool) {
 	return data, ok
 }
 
-// ResolveVersions implements core.VersionResolver, looking up the version number of the version each mod has
-// installed.
 func (u mrUpdater) ResolveVersions(mods []*core.Mod) ([]string, error) {
 	installed := make([]string, len(mods))
 	var unique []string

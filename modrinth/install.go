@@ -16,7 +16,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// installCmd represents the install command
 var installCmd = &cobra.Command{
 	Use:   "add [URL]",
 	Short: "Add a project from a Modrinth URL",
@@ -93,9 +92,8 @@ compared with the one the pack has, and if they differ you are asked whether to 
 	},
 }
 
-// resolveTarget finds the project that is to be added, and the version of it: the one with the given ID, if a version ID
-// is given (it belongs to a project, which is looked up from it); else the one with the given number, if there is one; else
-// the latest that suits the pack. A project can be given by its ID or its slug.
+// resolveTarget finds the project to add and its version: the given version ID, else the given number, else the latest
+// that suits the pack. The project is given by ID or slug.
 func resolveTarget(pack core.Pack, index *core.Index, projectID, versionNumber, versionID, releaseType string) (*modrinthApi.Project, *modrinthApi.Version, error) {
 	if versionID != "" {
 		version, err := mrDefaultClient.Versions.Get(versionID)
@@ -485,8 +483,8 @@ func confirmUpdate(plan *installPlan) (bool, error) {
 }
 
 // updateFileMeta updates the metadata file of a mod that is already in the pack to file, one of the files of
-// version. Unlike createFileMeta this keeps what the user has set on the mod (its pin, option, and so on), and it
-// stays where it is, whatever it is called.
+// version. Unlike createFileMeta this keeps what the user has set on the mod (its pin, option, and so on), and leaves
+// the file at its current path.
 func updateFileMeta(mod *core.Mod, version *modrinthApi.Version, file *modrinthApi.File, releaseType string, index *core.Index) error {
 	if err := applyVersion(mod, version, file); err != nil {
 		return err
@@ -510,11 +508,8 @@ func createFileMeta(project *modrinthApi.Project, version *modrinthApi.Version, 
 		return err
 	}
 
-	// If a file already exists here, this will overwrite it!!! A project that is already in the pack is updated in
-	// place by installVersion instead of coming here, so that would be an unrelated file.
-	// TODO: Should this be improved?
-	// Current strategy is to go ahead and do stuff without asking, with the assumption that you are using
-	// VCS anyway.
+	// Overwrites any file already at this path: a project already in the pack is updated in place by installVersion, so
+	// such a file is unrelated. TODO: ask first? (currently assumes the pack is under VCS)
 
 	format, hash, err := modMeta.Write()
 	if err != nil {

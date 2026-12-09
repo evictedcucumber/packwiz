@@ -43,12 +43,9 @@ func ProjectID(mod *core.Mod) string {
 	return projectIDOf(mod)
 }
 
-// widenSides puts every server-only mod on both sides when a mod that runs on the client requires it. What a mod that
-// is put on the client requires is then needed there too, so this goes on until nothing more changes, and a chain of
-// dependencies is followed all the way. Only required dependencies count, and only ones that are in mods.
-//
-// It changes the mods in place, and returns what it changed, once for each mod. When several mods need the same one,
-// it is the first of them (by the path of its metadata file) that is named as needing it.
+// widenSides puts each server-only mod on both sides when a client-side mod requires it, repeating until nothing
+// changes. It changes mods in place and returns each change once; when several mods need the same one, the first by
+// metadata path is named.
 func widenSides(mods []*core.Mod) []sidePromotion {
 	byProject := make(map[string]*core.Mod, len(mods))
 	for _, mod := range mods {

@@ -8,8 +8,7 @@ import (
 )
 
 func TestPackFileSizeSurvivesOver4GiB(t *testing.T) {
-	// Regression test: FileSize used to be uint32, silently truncating the
-	// size of any file >= 4GiB when writing the .mrpack manifest.
+	// FileSize must not truncate sizes of 4GiB or more.
 	const overFourGiB uint64 = 5_000_000_000 // > math.MaxUint32 (4294967295)
 
 	pf := PackFile{Path: "mods/big.jar", FileSize: overFourGiB}

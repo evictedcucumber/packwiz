@@ -16,7 +16,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// fixCmd represents the fix command
 var fixCmd = &cobra.Command{
 	Use:   "fix",
 	Short: "Check the pack, then fix what can be fixed, after showing the changes and asking",
@@ -34,9 +33,7 @@ changes that would fix them, and ask before making any:
     what its index says, so run 'packwiz refresh' first)
 
 Everything else that is found needs a decision that only you can make, so it is left alone and reported. Once the
-changes are made the pack is checked again, and the command fails if any errors are left.
-
-The changes are always shown.`,
+changes are made the pack is checked again, and the command fails if any errors are left.`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		pack, err := core.LoadPack()
@@ -61,7 +58,7 @@ The changes are always shown.`,
 	},
 }
 
-// sideChange is a mod that is put on another side, and why
+// sideChange is a change of a mod's side, and why
 type sideChange struct {
 	from, to string
 	// neededBy is the mod that needs it on the client, or "" if it is only being given the side it was treated as having

@@ -17,8 +17,7 @@ import (
 	"github.com/spf13/viper"
 )
 
-// exportablePack is a pack with mods that can be downloaded from a Modrinth that serves them, on disk as a pack that is
-// used is, with a cache of downloads of its own.
+// exportablePack is a pack on disk whose mods download from a mocked Modrinth, with its own download cache.
 func exportablePack(t *testing.T, mods ...modFile) (core.Pack, core.Index) {
 	t.Helper()
 	pack, index := validatablePack(t)
@@ -40,7 +39,6 @@ func exportablePack(t *testing.T, mods ...modFile) (core.Pack, core.Index) {
 	return pack, index
 }
 
-// readMrpack reads an exported pack: the names of what is in it, and its manifest.
 func readMrpack(t *testing.T, path string) (names []string, manifest Pack) {
 	t.Helper()
 	r, err := zip.OpenReader(path)

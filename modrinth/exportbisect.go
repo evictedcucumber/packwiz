@@ -20,15 +20,14 @@ import (
 	"github.com/evictedcucumber/packwiz/internal/notice"
 )
 
-// serverStarterVersion is the release of NeoForge's Server Starter Jar that a Bisect pack has: the jar that Bisect Hosting
-// starts as server.jar, which reads the java command in the server's run script and starts the server with it
-// (https://github.com/neoforged/ServerStarterJar)
+// serverStarterVersion is the release of NeoForge's Server Starter Jar (https://github.com/neoforged/ServerStarterJar)
+// that a Bisect pack has as server.jar.
 const serverStarterVersion = "0.1.35"
 
 // serverStarterURL is where the Server Starter Jar is downloaded from
 var serverStarterURL = "https://github.com/neoforged/ServerStarterJar/releases/download/" + serverStarterVersion + "/server.jar"
 
-// serverStarterSHA256 is the SHA-256 of that release's server.jar, which what is downloaded has to have to be kept
+// serverStarterSHA256 is the SHA-256 that the downloaded jar must have.
 var serverStarterSHA256 = "d019d815868d451e57bdb965174b8443ec361336e84e9c41abc41a6c627bacd1"
 
 // bisectJar is the jar in the Bisect pack that Bisect Hosting runs, as "java -jar server.jar"
@@ -79,8 +78,7 @@ func bisectInstructions(pack core.Pack, fileName string) string {
 	return fmt.Sprintf("On Bisect Hosting: install \"Custom JAR\", upload %s and Unarchive it in the server's root folder, and set the Java version to %s on the Home tab", filepath.Base(fileName), java)
 }
 
-// cachedStarterJar is the Server Starter Jar in packwiz's cache, which is downloaded the first time it is needed. It is
-// only put there once it has been downloaded in full.
+// cachedStarterJar is the Server Starter Jar in packwiz's cache, downloaded on first use.
 func cachedStarterJar() (string, error) {
 	cache, err := core.GetPackwizCache()
 	if err != nil {
@@ -133,8 +131,8 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// bisectServer is the folder the server of the pack's mod loader is installed in, in packwiz's cache. If it isn't
-// installed yet that needs java, which is said if it can't be found.
+// bisectServer is the cache folder the pack's loader server is installed in, installing it first (which needs java) if it
+// isn't.
 func bisectServer(server loaderServer, java string) (string, error) {
 	_, installed, err := serverCache(server)
 	if err != nil {
@@ -176,9 +174,8 @@ func (b *bisectArchive) Add(name string, content io.Reader) error {
 	return b.zip.Add(name, content)
 }
 
-// addInstalled puts the files of the server installed in dir, and the Server Starter Jar, in the archive, in the order of
-// their paths. What is in the archive already, which is the pack's, is left as it is: it replaces an installed file, as
-// the pack's files do any other.
+// addInstalled adds the Server Starter Jar and the installed server's files, in path order. Paths already in the archive
+// (the pack's) win.
 func (b *bisectArchive) addInstalled(dir, starter string) error {
 	if err := cmdshared.AddFile(b, starter, bisectJar); err != nil {
 		return err
@@ -195,11 +192,9 @@ func (b *bisectArchive) addInstalled(dir, starter string) error {
 	return nil
 }
 
-// exportBisectPack writes the Bisect Hosting pack of a pack as a zip: its server pack (see writeServerPack) with the
-// server of its mod loader installed in it, as the loader's installer leaves it, and the Server Starter Jar as server.jar,
-// all at the top of the zip, so that it can be unarchived in the root folder of a server there. The server is installed
-// the first time it is needed, which needs java, and kept in packwiz's cache. What it would print it says through
-// notice, and what it makes it returns.
+// exportBisectPack writes the Bisect Hosting pack as a zip: the server pack (see writeServerPack), the loader's installed
+// server and the Server Starter Jar as server.jar, all at the top level. The server is installed and cached on first use,
+// which needs java.
 func exportBisectPack(pack core.Pack, index *core.Index, mods []*core.Mod, options ExportOptions, hooks exportHooks) (result *ExportResult, err error) {
 	// Everything that can fail before there is a file is found first, so that a pack that can't be made leaves nothing
 	server, err := serverOf(pack)

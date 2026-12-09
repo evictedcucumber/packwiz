@@ -39,8 +39,7 @@ type DependencyReport struct {
 	Groups []DependencyGroup
 	// MissingRequired is how many required dependencies the pack lacks, counted for each mod that needs one
 	MissingRequired int
-	// Fetched is how many mods had their dependencies looked up on Modrinth, as they had none recorded, and haven't had
-	// them saved to the pack yet (see Save)
+	// Fetched is how many mods had their dependencies looked up because none were recorded; they aren't saved until Save.
 	Fetched int
 	// FetchFailed are the names of the mods whose dependencies couldn't be looked up
 	FetchFailed []string
@@ -70,7 +69,6 @@ func scanDependencies(pack core.Pack, index core.Index, refresh bool) (*dependen
 		return nil, err
 	}
 
-	// installedNames maps installed project IDs to the mod's local name
 	scan := &dependencyScan{pack: pack, installed: make(map[string]string)}
 	for _, mod := range mods {
 		data, ok := mod.GetParsedUpdateData("modrinth")
@@ -93,7 +91,6 @@ func scanDependencies(pack core.Pack, index core.Index, refresh bool) (*dependen
 		scan.installed[fabricAPIProjectID] = scan.installed[forgifiedFabricAPIProjectID]
 	}
 
-	// Fetch dependency data for any mod that doesn't have it stored yet (or all mods, with refresh)
 	for _, mod := range scan.mods {
 		if len(mod.Dependencies) > 0 && !refresh {
 			continue
@@ -111,9 +108,8 @@ func scanDependencies(pack core.Pack, index core.Index, refresh bool) (*dependen
 	return scan, nil
 }
 
-// save writes the dependencies that were fetched into the metadata files of the mods they are of, and the index and pack
-// that follow from that. It works on the pack as it is on disk now. A mod that can't be saved doesn't stop the others:
-// what went wrong with each is returned, as failures, and err is what went wrong with the index or the pack.
+// save writes the fetched dependencies into their mods' metadata files, then the index and pack. A mod that can't be saved
+// doesn't stop the others: failures has theirs, err the index's or pack's.
 func (s *dependencyScan) save() (failures []error, err error) {
 	pack, err := core.LoadPack()
 	if err != nil {
@@ -145,7 +141,6 @@ func (s *dependencyScan) save() (failures []error, err error) {
 // report says what the mods depend on, looking up on Modrinth what the dependencies that the pack doesn't have are
 // called.
 func (s *dependencyScan) report() *DependencyReport {
-	// Resolve display names for dependencies that aren't already in the pack
 	var unresolvedIDs []string
 	for _, mod := range s.mods {
 		for _, dep := range mod.Dependencies {
@@ -202,9 +197,8 @@ func (s *dependencyScan) report() *DependencyReport {
 	return report
 }
 
-// Dependencies reports what the pack's Modrinth mods depend on, and whether the pack has each, as "packwiz modrinth deps"
-// does. The dependencies of mods that record none are looked up on Modrinth, which needs the network, but nothing is
-// saved: that is what Save does. It says nothing on the terminal.
+// Dependencies reports what the pack's Modrinth mods depend on, as "packwiz modrinth deps" does. It looks up the
+// dependencies of mods that record none, saves nothing (see Save) and prints nothing.
 func Dependencies(pack core.Pack, index core.Index, refresh bool) (*DependencyReport, error) {
 	var report *DependencyReport
 	var err error
@@ -226,8 +220,7 @@ func Dependencies(pack core.Pack, index core.Index, refresh bool) (*DependencyRe
 	return report, nil
 }
 
-// Save writes the dependencies that were looked up into the pack, so that they needn't be looked up again: what checks
-// the pack and what puts mods on the sides they need to be on goes by them. It returns what couldn't be saved, as failures.
+// Save writes the looked-up dependencies into the pack so they needn't be looked up again, and returns what couldn't be saved.
 func (r *DependencyReport) Save() (failures []error, err error) {
 	if r.scan == nil || len(r.scan.fetched) == 0 {
 		return nil, nil
@@ -240,7 +233,6 @@ func (r *DependencyReport) Save() (failures []error, err error) {
 	return failures, err
 }
 
-// depsCmd represents the deps command
 var depsCmd = &cobra.Command{
 	Use:   "deps",
 	Short: "List the dependencies of Modrinth-managed mods, and whether they are already added to the pack",
@@ -292,7 +284,6 @@ var depsCmd = &cobra.Command{
 			for _, dep := range group.Dependencies {
 				status := ui.Success.Sprint("already in pack")
 				if !dep.InPack {
-					// Only a dependency that is required is a problem when it is missing
 					missing := ui.Warning
 					if dep.Kind == "required" {
 						missing = ui.Error

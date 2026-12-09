@@ -104,8 +104,6 @@ func checkServerChangelog(index *core.Index, serverFiles map[string]string) {
 	}
 }
 
-// exportServerPack writes the server pack of a pack as a zip (see writeServerPack). What it would print it says through
-// notice, and what it makes it returns.
 func exportServerPack(pack core.Pack, index *core.Index, mods []*core.Mod, options ExportOptions, hooks exportHooks) (result *ExportResult, err error) {
 	fileName := options.Output
 	if fileName == "" {
@@ -138,11 +136,8 @@ func exportServerPack(pack core.Pack, index *core.Index, mods []*core.Mod, optio
 	return &ExportResult{Path: fileName, Server: true, Files: files}, nil
 }
 
-// writeServerPack puts the server pack of a pack, given its index and mods, in an archive: the files a server needs, laid
-// out as they are on the server, with the mods that run there downloaded into it. Then the files the index lists that
-// aren't mods, the pack's README, licence and changelog, and last the files in its serverconfig folder, each of which
-// replaces whatever else would be at its path. What it would print it says through notice, and it returns the mods that
-// went in.
+// writeServerPack writes the server pack into exp and returns the mods that went in. Later layers replace earlier ones:
+// mods, index non-metadata files, docs, then serverconfig/.
 func writeServerPack(pack core.Pack, index *core.Index, mods []*core.Mod, exp cmdshared.Archive, hooks exportHooks) ([]ExportFile, error) {
 	serverFiles, err := serverConfigFiles(index)
 	if err != nil {

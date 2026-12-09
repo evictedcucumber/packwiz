@@ -127,7 +127,7 @@ func getProjectTypeFolder(projectType string, fileLoaders []string, packLoaders 
 		}
 		return "shaderpacks", nil
 	} else if projectType == "mod" {
-		// Look up pack loaders in the list of loaders (note this is currently filtered to neoforge)
+		// Look up pack loaders in the list of loaders
 		bestLoaderIdx := math.MaxInt
 		for _, v := range fileLoaders {
 			if slices.Contains(packLoaders, v) {
@@ -238,7 +238,7 @@ func compareLoaderLists(a []string, b []string) int32 {
 	return 0
 }
 
-// versionReleaseType returns the release type of a Modrinth version; one without a type is treated as a release
+// versionReleaseType treats a version without a type as a release
 func versionReleaseType(v *modrinthApi.Version) string {
 	if v.VersionType != nil && *v.VersionType != "" {
 		return *v.VersionType
@@ -246,7 +246,6 @@ func versionReleaseType(v *modrinthApi.Version) string {
 	return core.ReleaseTypeRelease
 }
 
-// filterVersionsByReleaseType returns only the versions whose release type is at least as stable as releaseType
 func filterVersionsByReleaseType(versions []*modrinthApi.Version, releaseType string) []*modrinthApi.Version {
 	var filtered []*modrinthApi.Version
 	for _, v := range versions {
@@ -257,15 +256,10 @@ func filterVersionsByReleaseType(versions []*modrinthApi.Version, releaseType st
 	return filtered
 }
 
-// versionNumberSeparators are what authors put between the parts of a version number, e.g. "neoforge_1.21-2.0.8"
 const versionNumberSeparators = "-_+ "
 
-// comparableVersionNumber returns the version number of v as it should be ordered against those of other versions.
-//
-// Authors tag their version numbers with the loader ("neoforge_1.21-2.0.8", "1.21-2.0.15-neoforge") and change how
-// they do it from one release to the next. The loader is a field of its own, so it is left out here rather than let
-// it decide which number is higher: FlexVer orders text against a number by comparing characters, so it would rank
-// "neoforge_1.21-2.0.8" above "1.21-2.1.10" because 'n' sorts after '1'.
+// comparableVersionNumber strips the loader tags ("neoforge_1.21-2.0.8") that authors add and change between releases,
+// as FlexVer would otherwise order them as text against numbers.
 func comparableVersionNumber(v *modrinthApi.Version) string {
 	number := versionNumberOf(v)
 	var loaders []string
@@ -278,23 +272,19 @@ func comparableVersionNumber(v *modrinthApi.Version) string {
 		return number
 	}
 
-	// A loader is a tag when it stands on its own between separators (or the ends), which go with it
 	tag := regexp.MustCompile(`(?i)(^|[` + versionNumberSeparators + `])(?:` + strings.Join(loaders, "|") + `)([` + versionNumberSeparators + `]|$)`)
 	stripped := tag.ReplaceAllString(number, "${1}")
 	if stripped == number {
 		return number
 	}
-	// Don't leave nothing behind for a version number that is only a loader
 	if stripped = strings.Trim(stripped, versionNumberSeparators); stripped == "" {
 		return number
 	}
 	return stripped
 }
 
-// versionNumberShape returns how the release part of a version number is written, without its numbers: the text around
-// and between them. "neoforge_1.21-2.0.8" has the shape "neoforge_-", "mc1.21.1-6.0.9" has "mc-", and "6.0.10+mc1.21.1"
-// has none. The release part ends where FlexVer's does, at an appendix ('+') or a pre-release (a dash followed by
-// something other than a digit), so "2.1.0-beta.2" is shaped like "3.0.0".
+// versionNumberShape returns the text around and between the numbers of the release part of a version number, e.g.
+// "mc-" for "mc1.21.1-6.0.9". The release part ends at '+' or at a dash not followed by a digit.
 func versionNumberShape(number string) string {
 	isDigit := func(r rune) bool { return r >= '0' && r <= '9' }
 	for i := 0; i < len(number); i++ {
@@ -326,7 +316,6 @@ func findLatestVersion(versions []*modrinthApi.Version, gameVersions []string, u
 
 		var compare int32
 		if useFlexVer {
-			// Use FlexVer to compare versions
 			compare = flexver.Compare(numbers[v], numbers[latestValidVersion])
 		}
 
@@ -352,18 +341,14 @@ func findLatestVersion(versions []*modrinthApi.Version, gameVersions []string, u
 	return latestValidVersion
 }
 
-// noVersionsError says that a project has no version that can be used, as opposed to looking them up having failed
+// noVersionsError is a project having no usable version, as opposed to a failed lookup
 type noVersionsError struct{ message string }
 
 func (e noVersionsError) Error() string { return e.message }
 
-// getLatestVersion finds the latest version of a project that is compatible with the pack, and whose
-// release type is at least as stable as releaseType. If releaseType is empty, the pack's default
-// release type is used (see Pack.GetReleaseType).
-//
-// With acceptFabric (see runsFabricMods), a project that has nothing for the pack's loader is looked up again for
-// Fabric, whose versions Sinytra Connector runs. A version for the pack's loader is always preferred to one for Fabric,
-// however old, and Fabric API is never taken, as Forgified Fabric API stands in for it.
+// getLatestVersion finds the latest version compatible with the pack whose release type is at least as stable as
+// releaseType (empty: the pack's default). With acceptFabric, a project with nothing for the pack's loader is looked up
+// for Fabric, always after the pack's loader, and Fabric API itself is never taken.
 func getLatestVersion(projectID string, name string, pack core.Pack, releaseType string, acceptFabric bool) (*modrinthApi.Version, error) {
 	if releaseType == "" {
 		releaseType = pack.GetReleaseType()
@@ -397,8 +382,7 @@ func getLatestVersion(projectID string, name string, pack core.Pack, releaseType
 	return fabric, fabricErr
 }
 
-// latestVersionFor finds the latest version of a project for any of loaders, out of those for the game versions whose
-// release type is at least as stable as releaseType. Having none is a noVersionsError.
+// latestVersionFor finds the latest version for any of loaders; having none is a noVersionsError.
 func latestVersionFor(projectID string, name string, gameVersions []string, loaders []string, releaseType string) (*modrinthApi.Version, error) {
 	result, err := mrDefaultClient.Versions.ListVersions(projectID, modrinthApi.ListVersionsOptions{
 		GameVersions: gameVersions,
@@ -427,13 +411,8 @@ func latestVersionFor(projectID string, name string, gameVersions []string, load
 	return latest, nil
 }
 
-// findHigherNumbered returns the version with the highest version number if that number is higher than the one of
-// latest, the version picked as the newest out of versions, or nil if latest is as high as any.
-//
-// Only some versions are compared with latest, as the others can't say that it is the wrong pick. Those less stable
-// than it aren't: a beta running ahead of the newest release is what betas are. Nor are those numbered another way,
-// since FlexVer says its result for versions written differently is nonsense: it ranks "mc1.21.1-6.0.9" above
-// "6.0.10+mc1.21.1", as text sorts above a number. A project that changed how it numbers its versions is left alone.
+// findHigherNumbered returns the highest-numbered version if it is higher than latest, else nil. Only equally stable
+// versions numbered the same way are compared, as FlexVer gives nonsense across formats.
 func findHigherNumbered(latest *modrinthApi.Version, versions []*modrinthApi.Version, gameVersions []string) *modrinthApi.Version {
 	latestNumber := comparableVersionNumber(latest)
 	if latestNumber == "" {
@@ -451,7 +430,6 @@ func findHigherNumbered(latest *modrinthApi.Version, versions []*modrinthApi.Ver
 	return highest
 }
 
-// describeVersion describes a version by what tells it apart from the others: its number, release type and date
 func describeVersion(v *modrinthApi.Version) string {
 	description := versionNumberOf(v) + " (" + versionReleaseType(v)
 	if v.DatePublished != nil {
@@ -475,7 +453,6 @@ func getSide(mod *modrinthApi.Project) string {
 	}
 }
 
-// versionNumberOf returns the human-readable version number of a Modrinth version, or "" if it doesn't have one
 func versionNumberOf(v *modrinthApi.Version) string {
 	if v == nil || v.VersionNumber == nil {
 		return ""
@@ -507,11 +484,8 @@ func getBestHash(v *modrinthApi.File) (string, string) {
 		return "murmur2", val
 	}
 
-	// None of the preferred hashes are present: fall back to whichever is present,
-	// picking deterministically (by format name) rather than relying on Go's
-	// randomised map iteration order, so the chosen algorithm doesn't vary between runs.
+	// Fall back to the first format name, so the choice doesn't vary with map order.
 	if len(v.Hashes) == 0 {
-		//No hashes were present
 		return "", ""
 	}
 	keys := make([]string, 0, len(v.Hashes))
@@ -522,9 +496,7 @@ func getBestHash(v *modrinthApi.File) (string, string) {
 	return keys[0], v.Hashes[keys[0]]
 }
 
-// isPrimary reports whether a Modrinth file is marked as the primary file for
-// its version. Primary is a nullable field in the API response; treat "not
-// present" as not primary rather than panicking on a nil dereference.
+// isPrimary reports whether f is marked primary; the field is nullable.
 func isPrimary(f *modrinthApi.File) bool {
 	return f != nil && f.Primary != nil && *f.Primary
 }
@@ -551,8 +523,8 @@ func getInstalledProjectIDs(index *core.Index) []string {
 	return installedProjects
 }
 
-// findInstalledMod returns the mod in the pack that was added from the given Modrinth project, or nil if there isn't
-// one. It goes by the project, not by the name of the metadata file, which can be anything.
+// findInstalledMod returns the mod added from projectID, or nil. The metadata file's name can be anything, so it goes
+// by project.
 func findInstalledMod(index *core.Index, projectID string) (*core.Mod, error) {
 	mods, err := index.LoadAllMods()
 	if err != nil {
@@ -591,8 +563,8 @@ func resolveVersion(project *modrinthApi.Project, version string) (*modrinthApi.
 	return nil, fmt.Errorf("unable to find version %s", version)
 }
 
-// buildDependencyList converts a version's raw dependency list into the persisted core.ModDependency form,
-// resolving dependencies that are only specified by version ID into their project ID.
+// buildDependencyList converts a version's dependencies to core.ModDependency, resolving version-only ones to project
+// IDs.
 func buildDependencyList(version *modrinthApi.Version) []core.ModDependency {
 	if len(version.Dependencies) == 0 {
 		return nil
@@ -605,7 +577,7 @@ func buildDependencyList(version *modrinthApi.Version) []core.ModDependency {
 		}
 	}
 
-	resolvedProjectIDs := make(map[string]string) // version ID -> project ID
+	resolvedProjectIDs := make(map[string]string)
 	if len(versionIDsToResolve) > 0 {
 		versions, err := mrDefaultClient.Versions.GetMultiple(versionIDsToResolve)
 		if err != nil {

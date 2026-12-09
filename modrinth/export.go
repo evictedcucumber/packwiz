@@ -14,10 +14,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// exportCmd represents the export command
 var exportCmd = &cobra.Command{
 	Use:   "export",
-	Short: "Export the current modpack into a .mrpack for Modrinth, or a server pack",
+	Short: "Export the modpack as a .mrpack for Modrinth, a server pack or a Bisect Hosting pack",
 	Long: `Export the pack as a .mrpack: the mods are listed in its manifest for the launcher to download, and the files the
 index tracks that aren't mods (config files and the like) go in its overrides. So does the pack's README.md, LICENSE and
 CHANGELOG.md, whichever of them are in the pack's directory: packwiz doesn't track them in the index, so they are not
@@ -41,7 +40,9 @@ install "Custom JAR" on the server, upload the zip and Unarchive it in the serve
 on the Home tab to the one the pack's Minecraft needs (17 for 1.18 to 1.20.4, 21 for 1.20.5 to 1.21.x, 25 from 26.1);
 exporting says which. The first time, the server is installed by running NeoForge's installer with java (--java says which
 java; it isn't needed again), and it and the jar are kept in packwiz's cache. A file in serverconfig/ replaces an installed
-file of the same path.`,
+file of the same path.
+
+With --dev, export a .mrpack with every mod on both the client and the server, whatever its side, for development.`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		ui.Muted.Println("Loading modpack...")
@@ -55,7 +56,6 @@ file of the same path.`,
 			ui.Error.Println(err)
 			os.Exit(1)
 		}
-		// Do a refresh to ensure files are up to date
 		err = index.Refresh()
 		if err != nil {
 			ui.Error.Println(err)

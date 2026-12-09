@@ -142,7 +142,6 @@ func runDevServer(java string, keep, acceptEULA bool) (err error) {
 	return nil
 }
 
-// readLines reads what is typed, a line at a time, until there is no more
 func readLines() <-chan string {
 	lines := make(chan string)
 	go func() {
@@ -202,7 +201,6 @@ type devServer struct {
 	server *serverProcess
 }
 
-// copyInstall copies the installed server into the folder
 func (d *devServer) copyInstall() error {
 	files, err := installedFiles(d.install)
 	if err != nil {
@@ -277,7 +275,6 @@ func (d *devServer) agreeToEULA(accept bool) error {
 	return os.WriteFile(path, []byte("# Agreed to through packwiz dev server\neula=true\n"), 0o644)
 }
 
-// running is whether the server is running
 func (d *devServer) running() bool {
 	return d.server != nil && !d.server.exited()
 }
@@ -388,7 +385,6 @@ func (d *devServer) handle(line string) bool {
 	return true
 }
 
-// help lists the commands of the console
 func (d *devServer) help() {
 	fmt.Println(ui.Bold.Sprint("The server's folder is ") + d.dir)
 	for _, c := range [][2]string{
@@ -444,7 +440,6 @@ func (d *devServer) stopServer() error {
 	return nil
 }
 
-// shell runs a shell command in the server's folder
 func (d *devServer) shell(command string) {
 	if strings.TrimSpace(command) == "" {
 		ui.Error.Println("Give a command to run after the !, such as !ls")
@@ -496,7 +491,6 @@ func (p *serverProcess) exited() bool {
 	}
 }
 
-// send types a line into the server's console
 func (p *serverProcess) send(line string) error {
 	_, err := io.WriteString(p.stdin, line+"\n")
 	return err

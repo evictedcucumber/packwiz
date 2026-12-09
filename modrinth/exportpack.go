@@ -18,21 +18,15 @@ import (
 type ExportOptions struct {
 	// Output is the file to write, or "" for one named after the pack, in the current directory
 	Output string
-	// Server is whether to export the server pack (see exportServerPack), a zip of what a server needs with the mods in
-	// it, rather than a .mrpack. RestrictDomains means nothing for it, as every file is in it.
+	// Server exports the server pack (see exportServerPack) instead of a .mrpack; RestrictDomains doesn't apply to it
 	Server bool
-	// Dev is whether to export a pack for development: every mod is in it for both the client and the server, whatever
-	// side it is on, so one instance can run everything. It is a .mrpack, with -dev in its default name. Server and Dev
-	// can't be asked for together.
+	// Dev puts every mod on both sides, in a .mrpack named with -dev; it can't be combined with Server
 	Dev bool
-	// Bisect is whether to export the pack for Bisect Hosting (see exportBisectPack): a server pack with the NeoForge
-	// server installed in it and a jar to start it, which Bisect can run as it is. It can't be asked for with Server or
-	// Dev.
+	// Bisect exports a server pack Bisect Hosting can run as it is (see exportBisectPack); it can't be combined with Server or Dev
 	Bisect bool
 	// Java is the java to install the server with, for Bisect, if it isn't installed yet: "" for the one on the PATH
 	Java string
-	// RestrictDomains is whether only files that are on the domains Modrinth allows are left for the launcher to download:
-	// any other is stored in the pack itself, which is bigger and is yours to have the right to distribute
+	// RestrictDomains stores files from domains Modrinth doesn't allow in the pack itself, which you must have the right to distribute
 	RestrictDomains bool
 }
 
@@ -58,10 +52,9 @@ type ExportPromotion struct {
 type ExportResult struct {
 	// Path is the file that was written
 	Path string
-	// Server is whether it is the server pack, whose files are all in it, at their paths, rather than a .mrpack
+	// Server is whether it is the server pack rather than a .mrpack
 	Server bool
-	// Bisect is whether it is the pack for Bisect Hosting, which is a server pack (Server is set too) that has the
-	// server installed in it. Files are still the pack's own, not the installed server's.
+	// Bisect is whether it is the Bisect Hosting pack (Server is set too); Files are still the pack's own
 	Bisect bool
 	// Instructions, for a Bisect pack, is what to do with it on Bisect Hosting, as a line of plain text
 	Instructions string
@@ -82,7 +75,7 @@ func (r *ExportResult) Breakdown() string {
 	return breakdown(files)
 }
 
-// exportHooks are what the command line does at points of exporting, which an interface of another kind has no use for.
+// exportHooks are the command line's callbacks; the TUI passes none.
 type exportHooks struct {
 	// disclaimer is called before anything is downloaded if a file is to be stored in the pack itself
 	disclaimer func()
@@ -93,9 +86,8 @@ type exportHooks struct {
 	progress func(done, total int)
 }
 
-// Export exports the pack as a .mrpack, or its server pack if options say so, as "packwiz modrinth export" does, without saying anything on the terminal. The
-// index is refreshed first, so that the files it lists are the ones that are there. progress, if it isn't nil, is told how
-// many of the files are done, as downloading them is what takes the time.
+// Export is "packwiz modrinth export" without printing: it refreshes the index first, and progress (if not nil) is told
+// how many files are done.
 func Export(options ExportOptions, progress func(done, total int)) (*ExportResult, error) {
 	pack, err := core.LoadPack()
 	if err != nil {
@@ -108,7 +100,6 @@ func Export(options ExportOptions, progress func(done, total int)) (*ExportResul
 	var result *ExportResult
 	var notices []notice.Notice
 	notices = notice.Collect(func() {
-		// Do a refresh to ensure files are up to date
 		if _, err = index.RefreshQuietly(); err != nil {
 			return
 		}
@@ -133,8 +124,7 @@ func Export(options ExportOptions, progress func(done, total int)) (*ExportResul
 	return result, nil
 }
 
-// exportWith writes the server pack of a pack if options say so, the pack for Bisect Hosting if they say that, and its
-// .mrpack if not.
+// exportWith exports the server pack, the Bisect pack or the .mrpack, whichever options ask for.
 func exportWith(pack core.Pack, index *core.Index, mods []*core.Mod, options ExportOptions, hooks exportHooks) (*ExportResult, error) {
 	if options.Server && options.Dev {
 		return nil, errors.New("a server pack and a dev pack can't be exported together")
@@ -151,8 +141,7 @@ func exportWith(pack core.Pack, index *core.Index, mods []*core.Mod, options Exp
 	return exportPack(pack, index, mods, options, hooks)
 }
 
-// exportPack writes the .mrpack of a pack, given its index and mods. What it would print it says through notice, and what
-// it makes it returns.
+// exportPack writes the .mrpack and returns what went into it.
 func exportPack(pack core.Pack, index *core.Index, mods []*core.Mod, options ExportOptions, hooks exportHooks) (result *ExportResult, err error) {
 	fileName := options.Output
 	if fileName == "" {
@@ -169,7 +158,7 @@ func exportPack(pack core.Pack, index *core.Index, mods []*core.Mod, options Exp
 		return nil, fmt.Errorf("Failed to create zip: %s", err.Error())
 	}
 	exp := zip.NewWriter(expFile)
-	// What is half written isn't a pack, so it isn't left behind to be mistaken for one
+	// A half-written pack must not be left behind
 	defer func() {
 		if err != nil {
 			_ = exp.Close()
@@ -183,7 +172,6 @@ func exportPack(pack core.Pack, index *core.Index, mods []*core.Mod, options Exp
 		return nil, fmt.Errorf("Failed to add overrides folder: %s", err.Error())
 	}
 
-	// Found now, from the mods as they are in the pack, and said once the files are listed
 	promotions := sidePromotions(mods)
 
 	restrictDomains := options.RestrictDomains
@@ -238,7 +226,6 @@ func exportPack(pack core.Pack, index *core.Index, mods []*core.Mod, options Exp
 				return nil, fmt.Errorf("Error reading the size of %s: %v", dl.Mod.FileName, err)
 			}
 
-			// Create env options based on configured optional/side
 			clientEnv, serverEnv := exportEnv(dl.Mod.Side, dl.Mod.Option != nil && dl.Mod.Option.Optional)
 
 			// Modrinth URLs must be RFC3986
@@ -316,7 +303,6 @@ func exportPack(pack core.Pack, index *core.Index, mods []*core.Mod, options Exp
 	}
 
 	cmdshared.AddNonMetafileOverrides(index, exp)
-	// The README, licence and changelog aren't in the index, so they go in on their own
 	cmdshared.AddDocOverrides(index, exp)
 
 	if err = exp.Close(); err != nil {
@@ -336,8 +322,7 @@ func exportPack(pack core.Pack, index *core.Index, mods []*core.Mod, options Exp
 	return result, nil
 }
 
-// onBothSides is mods as copies that are all on both sides, as a dev export has them. Everything else about a mod,
-// including that it is optional, is as it was.
+// onBothSides returns copies of mods on both sides, for a dev export; the rest of each mod is unchanged.
 func onBothSides(mods []*core.Mod) []*core.Mod {
 	all := make([]*core.Mod, len(mods))
 	for i, mod := range mods {

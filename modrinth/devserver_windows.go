@@ -12,7 +12,6 @@ func ownProcessGroup(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
 }
 
-// shellCommand runs a line in the shell
 func shellCommand(line string) *exec.Cmd {
 	return exec.Command("cmd", "/C", line)
 }

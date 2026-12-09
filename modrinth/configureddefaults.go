@@ -13,9 +13,8 @@ const (
 // mrUpdater can tell that a pack has Configured Defaults
 var _ core.ConfigDirResolver = mrUpdater{}
 
-// ConfigDir implements core.ConfigDirResolver: a pack that has Configured Defaults keeps its files in its folder, so
-// only that folder is tracked (see Index.Refresh), and so is what is exported, served and described in commits and the
-// changelog.
+// ConfigDir implements core.ConfigDirResolver: a pack with Configured Defaults tracks only its configureddefaults
+// folder (see Index.Refresh).
 func (u mrUpdater) ConfigDir(mod *core.Mod) string {
 	if data, ok := modrinthUpdateData(mod); ok && data.ProjectID == configuredDefaultsProjectID {
 		return configuredDefaultsDir

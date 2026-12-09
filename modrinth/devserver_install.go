@@ -72,9 +72,7 @@ func serverCache(server loaderServer) (dir string, installed bool, err error) {
 // cacheFolder is the folder in packwiz's cache that servers, and the jar that starts them, are kept in
 const cacheFolder = "dev-server"
 
-// cachedServer is the folder in packwiz's cache that the server of a mod loader is installed in, and so the folder each
-// dev server copies it from. It is installed the first time it is needed, which runs its installer with java, and it is
-// only ever used once its installer has finished.
+// cachedServer returns the cached server's folder, installing it with java first if needed.
 func cachedServer(server loaderServer, java string) (string, error) {
 	dir, installed, err := serverCache(server)
 	if err != nil {
@@ -114,7 +112,6 @@ func cachedServer(server loaderServer, java string) (string, error) {
 	return dir, nil
 }
 
-// download saves what is at url to dest
 func download(url, dest string) error {
 	resp, err := http.Get(url)
 	if err != nil {
@@ -157,7 +154,7 @@ func installedFiles(dir string) (map[string]bool, error) {
 	return files, err
 }
 
-// copyFile copies the file at src to dest, making its folder
+// copyFile copies src to dest, creating dest's folder.
 func copyFile(src, dest string) error {
 	in, err := os.Open(src)
 	if err != nil {

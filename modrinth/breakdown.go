@@ -51,13 +51,12 @@ func bundledFile(dl core.CompletedDownload, folder string, index *core.Index) ex
 	return f
 }
 
-// installedOn reports whether a file is put on a side, given what exportEnv said of it
+// installedOn reports whether an exportEnv value means the file is installed there
 func installedOn(env string) bool {
 	return env != "unsupported"
 }
 
-// breakdown describes the files that went into an exported pack, a line for each in the order of their paths, with the
-// sides they are needed on, and adds up what there is. It is "" if there are none.
+// breakdown is a table of the exported files in path order with a summary line, or "" if there are none.
 func breakdown(files []exportedFile) string {
 	if len(files) == 0 {
 		return ""
@@ -89,7 +88,7 @@ func breakdown(files []exportedFile) string {
 	return b.String()
 }
 
-// styleEnv shows what a side needs of a file, so that where it isn't wanted fades back
+// styleEnv pads env to width and fades it where the file isn't installed
 func styleEnv(env string, width int) string {
 	padded := padRight(env, width)
 	if !installedOn(env) {

@@ -16,20 +16,20 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// validateCmd represents the validate command
 var validateCmd = &cobra.Command{
 	Use:   "validate",
 	Short: "Check that the mods are valid, have their dependencies, and are on the sides they need to be",
 	Long: `Check the pack, without changing it, for what would go wrong once it is exported or played:
 
-  - every mod's metadata file can be read and has what it needs: a name, a file name, a download and its hash, a side,
-    and the Modrinth project and version it came from
+  - every mod's metadata file can be read and has what it needs: a file name, a download and its hash, and the Modrinth
+    project and version it came from (a missing name, side or recorded version only warns)
   - no two mods are the same Modrinth project, or install to the same file
   - every required dependency is in the pack, and nothing in it is incompatible with something else
   - every mod that a mod on the client requires is on the client too (see 'packwiz modrinth add')
   - pack.toml has a Minecraft version, a NeoForge version and a version for the pack
-  - every tracked config file is claimed by a mod's config-files (see 'packwiz config list --state invalid'), and
-    every entry in a mod's config-files matches a file in the pack (see 'packwiz config list --state missing')
+  - every tracked config file is claimed by a mod's config-files, or by the pack's or its loader's in pack.toml (see
+    'packwiz config list --state invalid'), and every entry in any of them matches a file in the pack (see 'packwiz
+    config list --state missing')
 
 What a mod depends on is what its metadata records. For a mod that records nothing it is looked up on Modrinth, which
 needs the network; if that fails, those mods' dependencies aren't checked, and it says so.
@@ -66,30 +66,25 @@ const (
 	severityError
 )
 
-// problem is something wrong with a mod, or with the pack
 type problem struct {
 	severity severity
 	message  string
 }
 
-// subject is a metadata file, or the pack, and what is wrong with it
 type subject struct {
 	name     string
 	path     string
 	problems []problem
 }
 
-// entry is a metadata file the pack has: where it is in the index, and what is in it, if it can be read
 type entry struct {
 	path string
 	name string
 	mod  *core.Mod
 }
 
-// packEntry is what problems with the pack as a whole are about, rather than one of its mods
 var packEntry = entry{name: "The pack"}
 
-// dependencyNeed is a mod that requires a project that the pack doesn't have
 type dependencyNeed struct {
 	by entry
 	id string
@@ -102,8 +97,7 @@ type validation struct {
 	mods int
 	// subjects are the metadata files, and the pack under "", that have anything wrong with them, by path
 	subjects map[string]*subject
-	// entries are the metadata files that could be read, in the order of their paths, with the dependencies that
-	// were looked up, and missing is what they require that isn't in the pack: what fixing the pack goes by
+	// entries are the metadata files that could be read; missing is what they require that the pack lacks, for fixing.
 	entries []entry
 	missing []dependencyNeed
 	// missingConfigFiles are the entries of a mod's config-files that match no file in the pack, by mod, for fixing it
@@ -126,7 +120,6 @@ type missingConfig struct {
 	entries []string
 }
 
-// validatePack checks a pack for problems, looking up on Modrinth what mods that record no dependencies depend on
 func validatePack(pack core.Pack, index core.Index) *validation {
 	v := &validation{subjects: make(map[string]*subject)}
 	v.checkPack(pack)
@@ -159,7 +152,6 @@ func (v *validation) warnf(e entry, format string, args ...any) {
 	v.add(e, severityWarning, format, args...)
 }
 
-// count is how many problems of a severity there are
 func (v *validation) count(sev severity) int {
 	n := 0
 	for _, s := range v.subjects {
@@ -209,7 +201,6 @@ func (v *validation) readMods(index core.Index) []entry {
 	return entries
 }
 
-// checkMod checks that a mod's metadata has what the pack needs of it
 func (v *validation) checkMod(e entry) {
 	mod := e.mod
 
@@ -265,7 +256,6 @@ func (v *validation) checkMod(e entry) {
 	}
 }
 
-// checkDuplicates finds mods that are the same Modrinth project as an earlier one, or install to the same file
 func (v *validation) checkDuplicates(entries []entry) {
 	projects := make(map[string]entry)
 	files := make(map[string]entry)
@@ -289,10 +279,7 @@ func (v *validation) checkDuplicates(entries []entry) {
 	}
 }
 
-// checkDependencies finds required dependencies that aren't in the pack, mods that are incompatible with others in it,
-// and mods that are only on the server but are needed on the client
 func (v *validation) checkDependencies(pack core.Pack, entries []entry) {
-	// Only the mods that come from Modrinth have dependencies
 	var managed []entry
 	for _, e := range entries {
 		if projectIDOf(e.mod) != "" {
@@ -334,11 +321,8 @@ func (v *validation) checkDependencies(pack core.Pack, entries []entry) {
 	}
 }
 
-// checkConfigFiles reports tracked files that no mod, the pack or its mod loader claims in their config-files,
-// normally something in the pack's config/ folder left behind by a mod that has since been removed, or never linked to
-// the mod that installed it; and about entries that match no file in the pack, normally a config file that has since
-// been deleted or renamed. The entries of the pack and its loader are in pack.toml, which is also checked for an owner
-// that is neither.
+// checkConfigFiles reports tracked files that no mod, the pack or its loader claims, config-files entries that match no
+// file, and owners in pack.toml that are neither the pack nor a loader.
 func (v *validation) checkConfigFiles(pack core.Pack, index core.Index, entries []entry) {
 	mods := make([]*core.Mod, len(entries))
 	byMod := make(map[*core.Mod]entry, len(entries))
@@ -465,7 +449,6 @@ func (v *validation) lookUpDependencies(entries []entry) {
 	}
 }
 
-// listNames lists names, up to limit of them, and how many more there are
 func listNames(names []string, limit int) string {
 	if len(names) <= limit {
 		return strings.Join(names, ", ")
@@ -495,7 +478,6 @@ func projectNames(ids []string) map[string]string {
 	return names
 }
 
-// print says what was found, by mod, and how much of it
 func (v *validation) print() {
 	for _, path := range slices.Sorted(maps.Keys(v.subjects)) {
 		s := v.subjects[path]
@@ -505,7 +487,6 @@ func (v *validation) print() {
 		}
 		fmt.Println(heading + ":")
 
-		// Errors first, then warnings, each in the order they were found
 		for _, sev := range []severity{severityError, severityWarning} {
 			for _, p := range s.problems {
 				if p.severity != sev {

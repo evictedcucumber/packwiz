@@ -460,7 +460,7 @@ func TestCheckUpdateOfAFabricModWithoutConnector(t *testing.T) {
 	pack, index := neoForgePack(t)
 	v1 := loaderVersion("p1", "v1", "1.0.0", "fabric")
 	serveLoaderVersions(t, "p1", v1)
-	// Added as it might have been by hand, or before Connector was taken out of the pack
+	// Added as it might have been by hand, without Connector in the pack
 	cmdtest.CaptureStdout(t, func() { addTestVersion(t, pack, &index, v1, "") })
 	mod := loadTestMod(t)
 

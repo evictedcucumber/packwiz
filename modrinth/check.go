@@ -8,9 +8,7 @@ import (
 	"github.com/evictedcucumber/packwiz/internal/notice"
 )
 
-// The commands validate and fix print what they find and ask questions as they go, which an interface that has the terminal
-// to itself can't do. What follows is the same work with what it finds returned instead: Check is what "packwiz validate"
-// finds, and Fixes what "packwiz fix" would do about it, and neither prints anything or asks anything.
+// Check and Fixes are what "packwiz validate" and "packwiz fix" find and would do, returned instead of printed or asked.
 
 // Problem is something wrong with a mod, or with the pack.
 type Problem struct {
@@ -36,8 +34,7 @@ type Check struct {
 	// Findings are the mods, and the pack, that have anything wrong with them, in the order of their paths, the pack first
 	Findings         []Finding
 	Errors, Warnings int
-	// Notices are what the lookups said as they went, in plain text, such as that a mod was added at its newest version
-	// although another has a higher number
+	// Notices are what the lookups said, in plain text.
 	Notices []string
 
 	pack  core.Pack
@@ -63,7 +60,6 @@ func newCheck(pack core.Pack, index core.Index, v *validation, notices []notice.
 	for _, path := range slices.Sorted(maps.Keys(v.subjects)) {
 		s := v.subjects[path]
 		f := Finding{Name: s.name, Path: s.path}
-		// Errors first, then warnings, each in the order they were found
 		for _, sev := range []severity{severityError, severityWarning} {
 			for _, p := range s.problems {
 				if p.severity == sev {
@@ -99,8 +95,7 @@ type Fixes struct {
 	plan *fixPlan
 }
 
-// PlanFixes works out what to change to fix what the check found, as "packwiz fix" does, which needs the network: to
-// find what dependencies to add, and the versions of mods that don't record theirs. It changes nothing.
+// PlanFixes works out what "packwiz fix" would change, without changing it. It needs the network.
 func (c *Check) PlanFixes() *Fixes {
 	var plan *fixPlan
 	notices := notice.Collect(func() { plan = planFixes(c.pack, c.index, c.v) })
@@ -125,10 +120,8 @@ func (c *Check) PlanFixes() *Fixes {
 // Empty is whether there is nothing to do.
 func (f *Fixes) Empty() bool { return f.plan.empty() }
 
-// Apply makes the changes, each file written once with everything that is done to it, and saves the index and the pack.
-// It works on the pack as it is on disk now, not as it was when the changes were planned, so what has been changed
-// since is kept. A file that can't be changed doesn't stop the others from being: it returns how many were changed, and
-// the errors of those that weren't. Check the pack again afterwards, with what is then on disk.
+// Apply makes the changes and saves the index and pack. It reads the pack again, so changes made since planning are
+// kept. It returns how many files were changed and an error for those that weren't; one that fails doesn't stop the others.
 func (f *Fixes) Apply() (changed int, err error) {
 	pack, err := core.LoadPack()
 	if err != nil {
