@@ -299,8 +299,7 @@ func TestHistoryRecordsTheCommitEachReleaseWasMadeAt(t *testing.T) {
 	}
 }
 
-// olderHistory is a history file as older versions wrote it, which held the pack as of the last release to compare the
-// next one with
+// olderHistory is a history file that holds the pack as of the last release
 const olderHistory = `[[release]]
 version = "1.0.0"
 date = "2026-01-01"

@@ -16,13 +16,9 @@ type Working struct {
 	Versions map[string]string
 }
 
-// LoadWorking loads the pack and its index, refreshed in memory so files added or edited since the last
-// "packwiz refresh" are noticed, and looks up the versions of any mods that don't record one (which, for Modrinth
-// mods, needs the network).
-//
-// If the versions can't be looked up, strict decides whether that is an error. If it isn't, it is only a warning, and
-// the mods are described by their file names instead. A command that is going to save what it finds should be
-// strict, so file names aren't saved in place of versions.
+// LoadWorking loads the pack and index, refreshed in memory, and looks up the versions of mods that don't record one
+// (needs the network for Modrinth). If strict is false, a failed lookup is only a warning and the mods are shown by file
+// name.
 func LoadWorking(strict bool) (Working, error) {
 	pack, err := core.LoadPack()
 	if err != nil {
@@ -46,8 +42,7 @@ func LoadWorking(strict bool) (Working, error) {
 	return Working{pack, index, versions}, nil
 }
 
-// refreshIndex brings the index up to date with the files, showing how it is getting on and what it finds on the terminal,
-// unless whatever is running has the terminal to itself (see notice.Collecting), which is told of what it finds instead.
+// refreshIndex refreshes the index, passing what it finds on as notices when the terminal isn't ours (see notice.Collecting).
 func refreshIndex(index *core.Index) error {
 	if !notice.Collecting() {
 		return index.Refresh()

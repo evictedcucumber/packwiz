@@ -10,15 +10,13 @@ import (
 	"github.com/evictedcucumber/packwiz/core"
 )
 
-// Snapshot is the contents of a pack at a point in time, for describing a pack that has no log to read its changes from:
-// the first release is the difference between one and nothing, and a release made without a repository stores one, so
-// the next release is the difference between that snapshot and the pack as it is then.
+// Snapshot is the contents of a pack at a point in time, for diffing: the first release and releases made without a
+// repository compare against one.
 type Snapshot struct {
 	// Mods holds every metadata file (mods, resource packs, etc.), keyed by its path relative to the index
 	Mods map[string]SnapshotMod `toml:"mods"`
-	// Files holds the SHA-256 hash of every other tracked file (configs, etc.), keyed by its path relative to the index.
-	// These are hashed from the files themselves rather than taken from the index, which has no hashes in
-	// no-internal-hashes mode.
+	// Files holds the SHA-256 of every other tracked file, keyed by its path relative to the index, hashed from disk
+	// because the index has no hashes in no-internal-hashes mode
 	Files map[string]string `toml:"files"`
 }
 

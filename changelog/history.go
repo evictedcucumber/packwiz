@@ -11,11 +11,10 @@ import (
 )
 
 const (
-	// HistoryFile is the machine-readable release history, stored next to pack.toml. It is the source of truth for
-	// what the pack has released; MarkdownFile is rendered from it.
+	// HistoryFile is the machine-readable release history; MarkdownFile is rendered from it. Both are in core's
+	// ignoreDefaults, so neither is shipped with the pack.
 	HistoryFile = "changelog.toml"
-	// MarkdownFile is the human-readable changelog, stored next to pack.toml. Both this and HistoryFile are excluded
-	// from the pack's index by default (see core.ignoreDefaults), so they aren't distributed with the pack.
+	// MarkdownFile is the human-readable changelog.
 	MarkdownFile = "CHANGELOG.md"
 )
 
@@ -54,10 +53,8 @@ func (h History) Latest() (Release, bool) {
 	return h.Releases[len(h.Releases)-1], true
 }
 
-// UpgradeVersions replaces versions that were recorded as a file name, because the mod's version wasn't known at
-// the time, with the version the mod has in current. This is only done for a mod that is still on that file, where
-// the version is certain. The snapshot is upgraded too, but what is returned is how many lines of the releases
-// were, as those are what someone reading the changelog sees change.
+// UpgradeVersions replaces versions recorded as a file name with the current version, for mods still on that file, and
+// returns how many release lines changed.
 func (h *History) UpgradeVersions(current Snapshot) int {
 	upgraded := 0
 	for i := range h.Releases {

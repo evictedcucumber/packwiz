@@ -318,7 +318,7 @@ func TestWithoutARepositoryAReleaseSavesTheVersionsItLooksUp(t *testing.T) {
 }
 
 func TestWithoutARepositoryAnOlderHistoryIsFollowedFromItsSnapshot(t *testing.T) {
-	// Histories written before the changelog was read from the log kept the pack as of the last release
+	// A history with a snapshot, from before releases were read from the log
 	setUpPack(t, "1.0.0")
 	withoutRepository(t)
 	if err := os.WriteFile(HistoryFile, []byte(olderHistory), 0o644); err != nil {

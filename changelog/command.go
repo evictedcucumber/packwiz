@@ -30,7 +30,7 @@ var (
 	saveFlag           bool
 )
 
-// changelogCmd represents the changelog command. On its own it previews the next release.
+// changelogCmd previews the next release; with --save it writes CHANGELOG.md.
 var changelogCmd = &cobra.Command{
 	Use:   "changelog",
 	Short: "Show the changes since the last release and the version they would produce",
@@ -63,13 +63,20 @@ the server pack's CHANGELOG.md, in place of the pack's.`,
 	},
 }
 
-// releaseCmd represents the changelog release command
 var releaseCmd = &cobra.Command{
 	Use:   "release",
 	Short: "Record a release: bump the pack version and update CHANGELOG.md",
-	Long: `Reads the commits made since the last release, works out the version they make from their types (a breaking change
-is major, a feature is minor and a fix is patch), updates the version in pack.toml and adds the release to CHANGELOG.md,
-and to serverconfig/CHANGELOG.md if the pack has a server pack (see "packwiz changelog").
+	Long: `Reads the commits made since the last release, works out the version they make, updates the version in pack.toml
+and adds the release to CHANGELOG.md, and to serverconfig/CHANGELOG.md if the pack has a server pack (see "packwiz
+changelog").
+
+The version is bumped by the most significant change since the last release:
+  - Any change to a server or both-side mod is major.
+  - Adding or removing a client-only mod is minor.
+  - Updating a client-only mod, or changing a config or other file, is patch.
+  - A commit written by hand is bumped by its type: a breaking change (such as feat!) is major, feat is minor, fix and
+    perf are patch.
+  - Anything else (such as pinning a mod) makes no release.
 
 It doesn't commit anything itself: it fails if the pack has changes that aren't committed, so run "packwiz commit"
 first. It also fails if the pack has files that packwiz doesn't recognise, or config files that nothing claims, as it
@@ -91,9 +98,8 @@ release lists what has changed in the pack since the last one, which it keeps a 
 	},
 }
 
-// unreleasedChanges are the changes made since the last release, which CHANGELOG.md lists first as unreleased. Nothing is
-// released or recorded for them. A pack that isn't in a repository can have them only if what it was at the last release is
-// known, and if it isn't they aren't listed, which is said.
+// unreleasedChanges are the changes made since the last release. Without a repository they are listed only if the last
+// release kept a snapshot; otherwise a notice says so.
 func unreleasedChanges(history History) ([]Change, error) {
 	repo, err := openRepository()
 	if err != nil {
@@ -186,7 +192,7 @@ type Preview struct {
 	release releasePlan
 }
 
-// releasePlan is what text of a release needs besides the release itself.
+// releasePlan is what planText needs besides the release itself.
 type releasePlan struct {
 	last    string
 	hasLast bool
@@ -288,14 +294,9 @@ type releaseHooks struct {
 	nothing func(message string)
 }
 
-// RunRelease records the release that the commits made since the last one make, once the user confirms it. First it
-// checks that the pack's changes are all committed, so they are in the log. A non-empty versionOverride
-// replaces the version that would otherwise be worked out from the commits, and a non-empty since is the commit to
-// read the log from, if it isn't where the last release was made. It returns the release and true, or false if no
-// release was made because there was nothing to release or the user declined.
-//
-// A pack that isn't in a repository has no log, so nothing is checked and the release is what has changed in the
-// pack since the last one, which the release keeps a record of.
+// RunRelease records the release made by the commits since the last one, once the user confirms it. A non-empty
+// versionOverride replaces the computed version; a non-empty since is the commit to read the log from. It returns false
+// if there was nothing to release or the user declined.
 func RunRelease(versionOverride, since string) (Release, bool, error) {
 	release, released, err := makeRelease(versionOverride, since, releaseHooks{
 		show: func(p pending, release Release) { fmt.Print(planText(release, p.describe())) },
@@ -324,8 +325,7 @@ type Released struct {
 	Notices []string
 }
 
-// MakeRelease records the release that the pack's changes make, as "packwiz changelog release" does, without asking whether
-// to: whoever calls it has. It says nothing on the terminal. See RunRelease for what it does and for versionOverride and since.
+// MakeRelease is RunRelease without the confirmation and without printing.
 func MakeRelease(versionOverride, since string) (Released, error) {
 	var result Released
 	var err error
@@ -434,12 +434,11 @@ type pending struct {
 	changes []Change
 	// current is the pack as it is now, which a release made without a repository keeps for the next one to compare with
 	current Snapshot
-	// versions are the versions found for mods that don't record one. A repository has them saved by committing (see
-	// "packwiz commit"), so without one a release saves them.
+	// versions are the versions found for mods that don't record one; a release without a repository saves them
 	versions map[string]string
 	// inRepo is whether the pack is in a repository, and so whether changes were read from its log
 	inRepo bool
-	// head is the commit a release would be made at. It is only known when the changes have all been committed.
+	// head is the commit a release is made at; empty for a preview
 	head string
 	// upgraded is how many lines of past releases showed a file name that has been replaced by a real version
 	upgraded int
@@ -469,8 +468,7 @@ func loadPending(repo Repository, strict bool, since string, withPending bool) (
 	if err != nil {
 		return pending{}, err
 	}
-	// Anything released before a mod's version was known was recorded by file name. That's only fixed in memory
-	// here; it is written if a release is.
+	// Fixed in memory only; a release writes it
 	upgraded := history.UpgradeVersions(current)
 	p := pending{
 		pack: w.Pack, index: w.Index, history: history, current: current, versions: w.Versions,

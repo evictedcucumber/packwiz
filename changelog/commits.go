@@ -8,7 +8,7 @@ import (
 	"github.com/evictedcucumber/packwiz/core"
 )
 
-// Commit is a commit in the pack's history, as far as a changelog is concerned.
+// Commit is a commit as the changelog sees it.
 type Commit struct {
 	// Subject is the first line of the commit message
 	Subject string
@@ -16,15 +16,9 @@ type Commit struct {
 	Body string
 }
 
-// ChangesFromCommits reads what a list of commits, oldest first, changed in the pack, as conventional commits.
-//
-// What "packwiz commit" writes is read exactly: a commit for a mod that was added, updated or removed, and one for
-// config files. Any other commit that is a feature, a fix or breaking is a note, which says what the commit did in its
-// own words. Everything else, such as chores and documentation and commits that aren't conventional, has no part in a
-// release.
-//
-// The changes are then reduced to their net effect, so a mod that was added and then updated in the same release is
-// just added, and one that was added and then removed isn't mentioned at all.
+// ChangesFromCommits reads the commits, oldest first, as conventional commits: what "packwiz commit" writes is read back
+// exactly, any other feat, fix or breaking commit is a Note, and the rest is ignored. The changes are squashed to their
+// net effect.
 func ChangesFromCommits(commits []Commit) []Change {
 	var changes []Change
 	for _, c := range commits {
@@ -44,8 +38,8 @@ func changesFromCommit(c Commit) []Change {
 	}
 	commitType, scope, breaking, description := strings.ToLower(m[1]), m[2], m[3] == "!", m[4]
 
-	// What packwiz writes says exactly what changed. Commits that list several changes give them as bullets in the
-	// body, as packwiz commit once did for all of a pack's changes at once.
+	// What packwiz writes says exactly what changed. A commit that lists several changes gives them as bullets in the
+	// body.
 	var changes []Change
 	for _, line := range bulletLines(c.Body) {
 		if change, ok := parseLine(line); ok {

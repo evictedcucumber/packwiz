@@ -563,8 +563,7 @@ func TestSinceSaysWhereToStartReading(t *testing.T) {
 	}
 }
 
-// writeLegacyHistory is the release history of a pack whose last release didn't record the commit it was made at, as
-// before that was kept, with mods recorded by file name
+// writeLegacyHistory is the history of a pack whose last release didn't record its commit, with mods recorded by file name
 func writeLegacyHistory(t *testing.T, src *cmdtest.VersionSource) {
 	t.Helper()
 	h := History{Releases: []Release{{
@@ -580,7 +579,7 @@ func writeLegacyHistory(t *testing.T, src *cmdtest.VersionSource) {
 	if err := writeFileAtomic(markdownPath(), []byte(RenderMarkdown(h.Releases))); err != nil {
 		t.Fatalf("failed to write changelog: %v", err)
 	}
-	// The mods have a source now, which knows their versions
+	// A source is registered, so versions can be looked up
 	for _, mod := range []core.Mod{
 		{Name: "Sodium", FileName: "sodium-id-a.jar", Side: core.ClientSide, Update: src.UpdateData("id-a")},
 		{Name: "Lithium", FileName: "lithium-id-b.jar", Side: core.ServerSide, Update: src.UpdateData("id-b")},
@@ -694,8 +693,6 @@ func TestReleaseFilesAreNotPartOfThePack(t *testing.T) {
 		}
 	}
 }
-
-// --- Looking up the versions of mods that don't record one ---
 
 // writeUnversionedMod writes a mod as ones added before versions were recorded are: with no version, but with a
 // source that can look it up.

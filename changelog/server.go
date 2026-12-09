@@ -9,10 +9,8 @@ import (
 	"github.com/evictedcucumber/packwiz/core"
 )
 
-// ServerMarkdownFile is the server's changelog: MarkdownFile with only what changes the server, in the server pack's
-// folder (core.ServerConfigDir), so that the server pack has it in place of the pack's own. It is written with
-// MarkdownFile, from the same releases, whenever the pack has that folder. It is a path relative to the pack's folder,
-// with forward slashes.
+// ServerMarkdownFile is the server's changelog, relative to the pack's folder with forward slashes, written with
+// MarkdownFile whenever the pack has core.ServerConfigDir.
 const ServerMarkdownFile = core.ServerConfigDir + "/" + MarkdownFile
 
 // serverMarkdownTitle starts the server's changelog
@@ -24,7 +22,6 @@ func OnServer(c Change) bool {
 	return !c.IsMod() || RunsOnServer(c.Side)
 }
 
-// serverChanges are the changes that are OnServer, in a new slice.
 func serverChanges(changes []Change) []Change {
 	var server []Change
 	for _, c := range changes {
@@ -35,9 +32,8 @@ func serverChanges(changes []Change) []Change {
 	return server
 }
 
-// RenderServerMarkdown is RenderMarkdownWithUnreleased for the server: each release with only its changes that are
-// OnServer. Every release is listed, so the server's changelog has the pack's versions, and one that changes nothing on
-// the server says so, which tells whoever runs it that the server needn't be updated for it.
+// RenderServerMarkdown is RenderMarkdownWithUnreleased with only the OnServer changes; a release with none says it
+// changes nothing on the server.
 func RenderServerMarkdown(releases []Release, unreleased []Change) string {
 	var b strings.Builder
 	b.WriteString(serverMarkdownTitle + "\n")
@@ -80,7 +76,6 @@ func HasServerPack(packRoot string) bool {
 	return err == nil && info.IsDir()
 }
 
-// serverMarkdownPath is where the server's changelog is written
 func serverMarkdownPath() string {
 	return filepath.Join(packRoot(), filepath.FromSlash(ServerMarkdownFile))
 }

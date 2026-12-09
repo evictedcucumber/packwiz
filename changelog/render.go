@@ -57,8 +57,7 @@ func RenderMarkdownWithUnreleased(releases []Release, unreleased []Change) strin
 	return b.String()
 }
 
-// style decorates the parts of a release as it is rendered. The release that is printed to a terminal is coloured, and
-// the Markdown that is saved is not: the zero style leaves everything as it is, and colouring never changes the text.
+// style colours the parts of a rendered release; the zero style adds nothing.
 type style struct {
 	colour bool
 }

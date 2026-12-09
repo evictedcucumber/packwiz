@@ -82,8 +82,7 @@ func ContentKind(path string) string {
 //   - Any change to a config or other file is patch.
 //
 // Each level lines up with a conventional commit type: major is a breaking change (feat!), minor is a feature (feat)
-// and patch is a fix (fix). A note, which is a commit that wasn't written by packwiz, is bumped by its own type in
-// the same way, and only if it is one of those; chores, documentation and the like don't make a release.
+// and patch is a fix or perf (fix, perf). A note is bumped by its own type; other types make no release.
 func (c Change) Bump() Bump {
 	switch c.Kind {
 	case Note:
@@ -126,7 +125,7 @@ func HighestBump(changes []Change) Bump {
 	return highest
 }
 
-// Diff describes how to get from the old snapshot to the new one, ordered by path. Changes to a mod's pin or
+// Diff describes how to get from the old snapshot to the new one. Changes to a mod's pin or
 // dependency flags aren't reported, as they don't change what the pack contains, and neither is a version that has
 // only just become known (see modUpdated).
 func Diff(oldSnap, newSnap Snapshot) []Change {

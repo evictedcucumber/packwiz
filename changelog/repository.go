@@ -2,9 +2,7 @@ package changelog
 
 import "errors"
 
-// Repository is the version control a pack is released from. A release is made from the commits since the last one,
-// so it needs to see them, and to check that the pack's changes are among them. The git package implements it,
-// and registers itself in OpenRepository, which is how this package reaches it without importing it.
+// Repository is the version control a pack is released from. The git package implements it and sets OpenRepository.
 type Repository interface {
 	// Head is the hash of the current commit.
 	Head() (string, error)
@@ -14,18 +12,15 @@ type Repository interface {
 	// LastChangedIn is the hash of the last commit to change a file, given relative to the pack root, or "" if there
 	// hasn't been one.
 	LastChangedIn(file string) (string, error)
-	// CheckCommitted fails if the pack can't be released as it is: it has changes that "packwiz commit" hasn't
-	// committed yet, which the error says to run it for, or it is in a state that can't be released from, such as having
-	// files that packwiz doesn't recognise, which a release can't say belong in it, or config files that no mod, mod loader
-	// or the pack claims. It changes nothing.
+	// CheckCommitted fails if the pack can't be released as it is: uncommitted changes (the error says to run
+	// "packwiz commit"), unrecognised files or unclaimed config files. It changes nothing.
 	CheckCommitted() error
 	// PendingCommits describes the commits "packwiz commit" would make, in order, without making any.
 	PendingCommits() ([]Commit, error)
 }
 
-// ErrNoRepository is what the error from OpenRepository is when the pack isn't in a repository, or there is nothing to
-// open one with. That isn't a failure for a changelog: it is made without a log to read, from the pack alone. Anything
-// else that stops a repository being opened is one.
+// ErrNoRepository is returned by OpenRepository when the pack isn't in a repository; the changelog is then made from the
+// pack alone.
 var ErrNoRepository = errors.New("the pack isn't in a repository")
 
 // NoRepository is an error with the given reason that is ErrNoRepository, for OpenRepository to return.
