@@ -39,9 +39,8 @@ func git(t *testing.T, args ...string) string {
 	return strings.TrimRight(string(out), "\n")
 }
 
-// setUpRepo makes an empty git repository in a fresh temp directory the working directory. It is isolated from the
-// user's own git configuration, so signing, hooks and templates configured there can't affect (or be affected by)
-// the tests.
+// setUpRepo makes an empty repository in a temp directory the working directory, isolated from the user's git
+// configuration.
 func setUpRepo(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -1043,8 +1042,7 @@ func TestCommitDoesNotTakeRecordingAVersionForAnUpdate(t *testing.T) {
 	}
 	before := commitCount(t)
 
-	// Now it can. The mod hasn't changed, only what is known about it, so this isn't the "feat!" that a server mod
-	// being updated would be.
+	// Only what is known about the mod changed, not the mod, so this isn't the "feat!" that a server mod update would be.
 	src.Versions = map[string]string{"id-b": "0.12.0"}
 	commit(t)
 
@@ -1188,7 +1186,7 @@ func TestReleaseWithNothingNewToldToCommitWhatItFixed(t *testing.T) {
 
 	out := release(t, "")
 
-	// The version was recorded, in a commit that doesn't make a release, and the old changelog lines were fixed
+	// No release is made, but the old changelog lines are fixed.
 	if !strings.Contains(out, "No changes since the last release (1.0.0).") || !strings.Contains(out, "Updated 1 line in the changelog.") {
 		t.Errorf("output = %q, want it to say nothing was released and what was fixed", out)
 	}

@@ -175,7 +175,7 @@ func CommitAll() (committed []string, notices []string, err error) {
 	return committed, plainNotices(collected), err
 }
 
-// plainNotices are what was said that is worth reading, as text.
+// plainNotices is the collected notices as plain text.
 func plainNotices(collected []notice.Notice) []string {
 	var texts []string
 	for _, n := range collected {
@@ -359,11 +359,8 @@ func (c committer) warnUnknown() {
 	}
 }
 
-// errNotReleasable is the error for a release when the pack can't be released as it is, given the commits that
-// "packwiz commit" would make: there are changes that aren't committed, which that command commits; there are files
-// that packwiz doesn't recognise, which would be left out of the release and which it can't say don't belong in it; or
-// there are config files that nothing claims, which are part of the pack but belong to nothing. It is nil if there is
-// none of these.
+// errNotReleasable is nil if the pack can be released as it is, else says why not (uncommitted changes, unrecognised
+// files, or unclaimed config).
 func (c committer) errNotReleasable(steps []commitStep) error {
 	var problems []string
 	if n := len(steps); n > 0 {
@@ -406,10 +403,8 @@ func pronoun(n int, one, many string) string {
 	return many
 }
 
-// changedBeyond reports whether anything other than the commits for changes would be left to commit among the files
-// packwiz recognises: files that changed but weren't classified as changes, like a mod being pinned, or that are about
-// to, like a version being saved to a mod that hasn't otherwise changed. (The index and pack.toml don't count if there
-// are commits for changes, or it is the first commit, as they are in each of them.) It also returns all the files that changed.
+// changedBeyond reports whether files packwiz recognises changed beyond what the commits for changes cover, and returns
+// all changed files.
 func (c committer) changedBeyond(changes []changelog.Change) (rest bool, d dirtyFiles, err error) {
 	d, err = c.dirty(c.w.Versions)
 	if err != nil {
@@ -430,9 +425,7 @@ func (c committer) changedBeyond(changes []changelog.Change) (rest bool, d dirty
 	return false, d, nil
 }
 
-// run makes the commits. Each commit is a pack that is consistent by itself, so that any commit can be checked out
-// and used, or found to be the one that broke something: it holds the mod's file and an index and pack.toml that
-// describe the pack as it is in that commit, which is the last commit's pack with only that mod changed.
+// run makes the commits. Each commit is a pack that is consistent by itself.
 func (c committer) run(steps []commitStep, report func(message string)) error {
 	// Versions belong in the commit of the mod they were looked up for, so they're in the files before any commit
 	if err := c.w.Index.RecordVersions(c.w.Versions); err != nil {

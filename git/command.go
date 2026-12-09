@@ -20,14 +20,11 @@ var (
 	sinceFlag          string
 )
 
-// gitCmd represents the base command when called without any subcommands
 var gitCmd = &cobra.Command{
 	Use:   "git",
 	Short: "Release the pack, committing and tagging the result",
 }
 
-// commitCmd represents the commit command, which is registered on the root command: committing is the everyday command
-// for a pack, where releasing is occasional
 var commitCmd = &cobra.Command{
 	Use:   "commit",
 	Short: "Commit each mod and config file that changed on its own, with conventional commit messages",
@@ -51,8 +48,7 @@ Each file in a category that changed is committed on its own, as "chore(dev): ch
 after the mods and config files. They are chores, so they never change the pack's version or its changelog. A file in
 two categories is in the first by name, and a file the index tracks is never in one. The pack's README.md and LICENSE
 are in docs, and everything in serverconfig/ (the server pack's own files) is in server, without being listed, unless
-.packwizfiles.toml puts them in another category. These are the only
-categories:
+.packwizfiles.toml puts them in another category. These are the only categories:
 
 %s
 Other files packwiz doesn't recognise (anything in the pack's directory that isn't tracked by the index, isn't in a
@@ -76,7 +72,6 @@ func categoryList() string {
 	return b.String()
 }
 
-// releaseCmd represents the git release command
 var releaseCmd = &cobra.Command{
 	Use:   "release",
 	Short: "Record a release with \"packwiz changelog release\", then commit and tag it",
@@ -119,9 +114,8 @@ func indexFile(pack core.Pack) (string, error) {
 	return filepath.ToSlash(filepath.Clean(pack.Index.File)), nil
 }
 
-// runRelease records a release, commits it and tags it. A non-empty versionOverride replaces the version that would
-// otherwise be worked out from the commits, and a non-empty since is the commit to read the log from, if it isn't where
-// the last release was made.
+// runRelease records a release, commits it and tags it. A non-empty versionOverride replaces the computed version; a
+// non-empty since is the commit to read the log from.
 func runRelease(versionOverride, since string) error {
 	r, err := openRepo(packRoot())
 	if err != nil {

@@ -14,8 +14,8 @@ import (
 
 // committedPack is a pack as it was at a commit.
 type committedPack struct {
-	// Snapshot describes its contents in the same terms as changelog.TakeSnapshot describes them now, so the two can be
-	// compared with changelog.Diff. It is empty for a commit from before the pack existed.
+	// Snapshot describes its contents in the same terms as changelog.TakeSnapshot, so the two can be compared with
+	// changelog.Diff. It is empty for a commit from before the pack existed.
 	Snapshot changelog.Snapshot
 	// Index is the index as it was committed, with no files if the commit had none.
 	Index core.Index

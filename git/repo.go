@@ -35,10 +35,8 @@ func (e *gitError) Error() string {
 
 func (e *gitError) Unwrap() error { return e.err }
 
-// openRepo checks that git is installed and that dir is inside a working tree. If git isn't installed, or there is no
-// repository, the error is a changelog.ErrNoRepository, as a changelog can be made without one but the commands that
-// use git can't. A repository that git refuses to use (because of who owns it, say) is some other error: it has a log,
-// so that isn't the same as there being none.
+// openRepo checks that git is installed and dir is in a working tree; otherwise it returns a changelog.ErrNoRepository.
+// A repository git refuses to use is some other error.
 func openRepo(dir string) (repo, error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return repo{}, changelog.NoRepository("git isn't installed, or isn't on your PATH")
