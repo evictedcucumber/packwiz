@@ -118,57 +118,6 @@ func TestHistoryLatest(t *testing.T) {
 	}
 }
 
-func TestWriteFileAtomicReplacesAndLeavesNoTempFiles(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "out.txt")
-	if err := os.WriteFile(path, []byte("old contents that are longer"), 0o644); err != nil {
-		t.Fatalf("failed to write fixture: %v", err)
-	}
-
-	if err := writeFileAtomic(path, []byte("new")); err != nil {
-		t.Fatalf("writeFileAtomic() returned error: %v", err)
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil || string(data) != "new" {
-		t.Errorf("file = %q, %v, want %q", data, err, "new")
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("failed to read dir: %v", err)
-	}
-	if len(entries) != 1 {
-		t.Errorf("dir has %d entries, want only the written file (no leaked temp files)", len(entries))
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("Stat() returned error: %v", err)
-	}
-	if info.Mode().Perm() != 0o644 {
-		t.Errorf("mode = %v, want 0644 rather than CreateTemp's private 0600", info.Mode().Perm())
-	}
-}
-
-func TestWriteFileAtomicFailureLeavesNoTempFilesAndKeepsOriginal(t *testing.T) {
-	dir := t.TempDir()
-	// Renaming a file over a non-empty directory fails, after the temp file has been written
-	target := filepath.Join(dir, "target")
-	if err := os.MkdirAll(filepath.Join(target, "child"), 0o755); err != nil {
-		t.Fatalf("failed to create fixture: %v", err)
-	}
-
-	if err := writeFileAtomic(target, []byte("data")); err == nil {
-		t.Fatal("writeFileAtomic() over a directory returned no error")
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("failed to read dir: %v", err)
-	}
-	if len(entries) != 1 || entries[0].Name() != "target" {
-		t.Errorf("dir = %v, want only the original target (temp file must be cleaned up)", entries)
-	}
-}
-
 func TestReleaseIsInitial(t *testing.T) {
 	for bump, want := range map[Bump]bool{BumpNone: true, BumpPatch: false, BumpMinor: false, BumpMajor: false} {
 		if got := (Release{Bump: bump}).IsInitial(); got != want {
@@ -454,5 +403,27 @@ func TestNotesAreStoredInTheHistory(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("LoadHistory() =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+func TestUpgradeVersionsMatchesLogChangesByName(t *testing.T) {
+	h := History{Releases: []Release{{Version: "1.0.0", Changes: []Change{
+		{Kind: ModAdded, Name: "A", Side: core.ClientSide, To: "a-1.0.jar"},
+		{Kind: ModAdded, Name: "Twin", Side: core.ClientSide, To: "twin-1.0.jar"},
+	}}}}
+	current := Snapshot{Mods: map[string]SnapshotMod{
+		"mods/a.pw.toml":     {Name: "A", Version: "1.0", File: "a-1.0.jar"},
+		"mods/twin1.pw.toml": {Name: "Twin", Version: "1.0", File: "twin-1.0.jar"},
+		"mods/twin2.pw.toml": {Name: "Twin", Version: "1.0", File: "twin-1.0.jar"},
+	}}
+
+	if n := h.UpgradeVersions(current); n != 1 {
+		t.Errorf("UpgradeVersions() = %d, want 1: only the name that is one mod is certain", n)
+	}
+	if got := h.Releases[0].Changes[0].To; got != "1.0" {
+		t.Errorf("A was added as %q, want 1.0", got)
+	}
+	if got := h.Releases[0].Changes[1].To; got != "twin-1.0.jar" {
+		t.Errorf("Twin was changed to %q though two mods have that name", got)
 	}
 }

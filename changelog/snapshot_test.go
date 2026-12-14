@@ -222,3 +222,29 @@ func TestTakeSnapshotFromWithoutLookedUpVersionsUsesFileNames(t *testing.T) {
 		t.Errorf("Version = %q, want the file name when nothing was found for the mod", got)
 	}
 }
+
+func TestTakeSnapshotRefusesAFileThatLeadsOutOfThePack(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("secret"), 0o644); err != nil {
+		t.Fatalf("failed to write fixture: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
+		t.Fatalf("failed to create dir: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "config", "c.json")); err != nil {
+		t.Skipf("can't make a symbolic link here: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.toml"), []byte(snapshotIndex), 0o644); err != nil {
+		t.Fatalf("failed to write the index: %v", err)
+	}
+	index, err := core.LoadIndex(filepath.Join(dir, "index.toml"))
+	if err != nil {
+		t.Fatalf("LoadIndex() returned error: %v", err)
+	}
+
+	_, err = TakeSnapshot(index, nil)
+	if err == nil || !strings.Contains(err.Error(), "outside the pack") {
+		t.Errorf("TakeSnapshot() error = %v, want one about a link outside the pack", err)
+	}
+}

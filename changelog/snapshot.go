@@ -51,7 +51,11 @@ type OpenFunc func(indexPath string) (io.ReadCloser, error)
 // don't record one (see Index.ResolveMissingVersions), by path relative to the index, and may be nil.
 func TakeSnapshot(index core.Index, versions map[string]string) (Snapshot, error) {
 	return TakeSnapshotFrom(index, func(path string) (io.ReadCloser, error) {
-		return os.Open(index.ResolveIndexPath(path))
+		src, err := index.ResolveIndexPathInPack(path)
+		if err != nil {
+			return nil, err
+		}
+		return os.Open(src)
 	}, versions)
 }
 

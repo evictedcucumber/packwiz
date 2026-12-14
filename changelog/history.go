@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
-	"os"
-	"path/filepath"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/evictedcucumber/packwiz/core"
 )
 
 const (
@@ -61,7 +61,7 @@ func (h *History) UpgradeVersions(current Snapshot) int {
 		changes := h.Releases[i].Changes
 		for j := range changes {
 			c := &changes[j]
-			cur, ok := current.Mods[c.Path]
+			cur, ok := currentMod(current, *c)
 			if !ok || !c.IsMod() || !knownVersion(cur) || c.To != cur.File {
 				continue
 			}
@@ -80,6 +80,24 @@ func (h *History) UpgradeVersions(current Snapshot) int {
 		}
 	}
 	return upgraded
+}
+
+// currentMod finds the mod a change is for: by its path, or, for a change read from the log, which has none, by its
+// name if only one mod has it.
+func currentMod(current Snapshot, c Change) (SnapshotMod, bool) {
+	if c.Path != "" {
+		m, ok := current.Mods[c.Path]
+		return m, ok
+	}
+	var found SnapshotMod
+	n := 0
+	for _, m := range current.Mods {
+		if m.Name == c.Name {
+			found = m
+			n++
+		}
+	}
+	return found, n == 1
 }
 
 // knownVersion reports whether a mod in a snapshot has a real version, rather than being described by its file name.
@@ -108,33 +126,5 @@ func (h History) Write(path string) error {
 	if err := enc.Encode(h); err != nil {
 		return err
 	}
-	return writeFileAtomic(path, buf.Bytes())
-}
-
-// writeFileAtomic replaces path with data, so a failure part way through can't leave a truncated file behind.
-func writeFileAtomic(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	// CreateTemp makes the file private; match what os.Create would have given a normal pack file
-	if err := os.Chmod(tmp, 0o644); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return core.WriteFileAtomic(path, buf.Bytes())
 }
