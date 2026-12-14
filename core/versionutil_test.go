@@ -149,3 +149,44 @@ func TestHighestSliceIndex(t *testing.T) {
 		})
 	}
 }
+
+func TestNeoForgeStyleFilter(t *testing.T) {
+	versions := []string{
+		"26.1.1.0-beta", "26.1.1.5", "26.1.10.3", "26.1.0.0-alpha.9+snapshot-6", "26.1.1.0-alpha.1+snapshot-2", "26.2.1.0",
+	}
+	cases := []struct {
+		mc   string
+		want []string
+	}{
+		{"26.1.1", []string{"26.1.1.0-beta", "26.1.1.5"}},
+		{"26.1", nil},
+		{"26.1-snapshot-6", []string{"26.1.0.0-alpha.9+snapshot-6"}},
+		{"26.1.1-snapshot-2", []string{"26.1.1.0-alpha.1+snapshot-2"}},
+	}
+	var body strings.Builder
+	body.WriteString("<metadata><versioning><versions>")
+	for _, v := range versions {
+		body.WriteString("<version>" + v + "</version>")
+	}
+	body.WriteString("</versions></versioning></metadata>")
+
+	httpmock.Activate(t)
+	httpmock.RegisterResponder("GET", "https://example.com/m.xml", httpmock.NewStringResponder(200, body.String()))
+	httpmock.RegisterResponder("GET", "https://example.com/bad.xml", httpmock.NewStringResponder(404, ""))
+	loader := ModLoaders["neoforge"]
+	for _, c := range cases {
+		got, err := fetchNeoForgeStyle(MakeQuery(loader, c.mc), "https://example.com/m.xml")
+		if len(c.want) == 0 {
+			if err == nil {
+				t.Errorf("%s: want no versions, got %v", c.mc, got.Versions)
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(got.Versions, c.want) {
+			t.Errorf("%s: got %v (%v), want %v", c.mc, got, err, c.want)
+		}
+	}
+	if _, err := fetchNeoForgeStyle(MakeQuery(loader, "26.1.1"), "https://example.com/bad.xml"); err == nil {
+		t.Error("a 404 must be an error")
+	}
+}

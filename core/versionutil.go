@@ -4,6 +4,8 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 
 	"github.com/unascribed/FlexVer/go/flexver"
@@ -59,29 +61,17 @@ func createModloaderMap(input []ModLoaderComponent) map[string]ModLoaderComponen
 	return mlMap
 }
 
-type QueryType int
-
-const (
-	// The Latest field will contain the last released loader version
-	Latest QueryType = iota
-	// The Latest field will contain the loader version recommended for use
-	Recommended
-)
-
 type VersionListQuery struct {
 	// Which loader to query versions for
 	Loader ModLoaderComponent
 	// Which minecraft version the returned loader versions should be compatible with
 	McVersion string
-	// Determines how the latest version is determined
-	QueryType QueryType
 }
 
 func MakeQuery(loader ModLoaderComponent, mcVersion string) VersionListQuery {
 	return VersionListQuery{
 		Loader:    loader,
 		McVersion: mcVersion,
-		QueryType: Latest,
 	}
 }
 
@@ -133,14 +123,19 @@ func fetchNeoForgeStyle(q VersionListQuery, url string) (*ModLoaderVersions, err
 		major, prerelease, _ = strings.Cut(mcSplit[1], "-")
 	}
 
-	var requiredPrefix = year + "." + major + "." + minor
-	var requiredSuffix = prerelease
+	// The period matters, so 26.1.1 doesn't match 26.1.10
+	var requiredPrefix = year + "." + major + "." + minor + "."
 
 	return fetchMavenWithFilterMap(q, url, func(version string) *string {
-		if strings.HasPrefix(version, requiredPrefix) && strings.HasSuffix(version, requiredSuffix) {
-			return &version
+		if !strings.HasPrefix(version, requiredPrefix) {
+			return nil
 		}
-		return nil
+		_, versionPre, hasPre := strings.Cut(version, "+")
+		if hasPre != (prerelease != "") || versionPre != prerelease {
+			// A release only takes versions with no "+snapshot" part, and a prerelease only its own
+			return nil
+		}
+		return &version
 	})
 }
 
@@ -176,12 +171,12 @@ func fetchOldNeoForgeStyle(q VersionListQuery, url string) (*ModLoaderVersions, 
 // fetchMavenWithFilterMap reads a maven's metadata and keeps the versions filterMap accepts, renamed to the string
 // it returns. A nil result drops the version.
 func fetchMavenWithFilterMap(q VersionListQuery, url string, filterMap func(version string) *string) (*ModLoaderVersions, error) {
-	res, err := GetWithUA(url, "application/xml")
+	res, err := GetOKWithUA(url, "application/xml")
 	if err != nil {
 		return nil, err
 	}
 	defer res.Body.Close()
-	dec := xml.NewDecoder(res.Body)
+	dec := xml.NewDecoder(io.LimitReader(res.Body, MaxMetadataSize))
 	out := MavenMetadata{}
 	err = dec.Decode(&out)
 	if err != nil {
@@ -211,8 +206,9 @@ func fetchMavenWithFilterMap(q VersionListQuery, url string, filterMap func(vers
 		latestRelease = *latest
 	} else {
 		// Maven was useless, just rely on flexver sorting
-		flexver.VersionSlice(versions).Sort()
-		latestRelease = versions[len(versions)-1]
+		sorted := slices.Clone(versions)
+		flexver.VersionSlice(sorted).Sort()
+		latestRelease = sorted[len(sorted)-1]
 	}
 	return &ModLoaderVersions{versions, latestRelease}, nil
 }
