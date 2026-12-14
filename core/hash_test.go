@@ -155,3 +155,19 @@ func TestLengthHasherDirect(t *testing.T) {
 		}
 	}
 }
+
+func TestSumAppendsToItsArgument(t *testing.T) {
+	prefix := []byte{1, 2, 3}
+	for _, name := range []string{"sha1", "murmur2", "length-bytes"} {
+		h, err := GetHashImpl(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = h.Write([]byte("abc"))
+		plain := h.Sum(nil)
+		got := h.Sum(append([]byte(nil), prefix...))
+		if string(got[:3]) != string(prefix) || string(got[3:]) != string(plain) {
+			t.Errorf("%s: Sum(prefix) = %v, want prefix then %v", name, got, plain)
+		}
+	}
+}

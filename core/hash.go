@@ -25,20 +25,22 @@ func GetHashImpl(hashType string) (HashStringer, error) {
 		return hexStringer{sha512.New()}, nil
 	case "md5":
 		return hexStringer{md5.New()}, nil
-	case "murmur2": // TODO: change to something indicating that this is the CF variant
+	case "murmur2": // CurseForge's variant
 		return number32As64Stringer{murmur2.New()}, nil
-	case "length-bytes": // TODO: only used internally for now; should not be saved
+	case "length-bytes": // only used internally; not saved to metadata
 		return number64Stringer{&LengthHasher{}}, nil
 	}
 	return nil, fmt.Errorf("hash implementation %s not found", hashType)
 }
 
-var preferredHashList = []string{
-	"murmur2",
-	"md5",
-	"sha1",
-	"sha256",
+// hashStrengthOrder lists the hash formats from strongest to weakest; the first one a file has is the one its
+// download is validated against, so md5 and murmur2 are only trusted when nothing else is recorded.
+var hashStrengthOrder = []string{
 	"sha512",
+	"sha256",
+	"sha1",
+	"md5",
+	"murmur2",
 }
 
 type HashStringer interface {
@@ -80,9 +82,7 @@ func (h *LengthHasher) Write(p []byte) (n int, err error) {
 }
 
 func (h *LengthHasher) Sum(b []byte) []byte {
-	ext := append(b, make([]byte, 8)...)
-	binary.BigEndian.PutUint64(ext, h.length)
-	return ext
+	return binary.BigEndian.AppendUint64(b, h.length)
 }
 
 func (h *LengthHasher) Size() int {
