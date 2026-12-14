@@ -103,7 +103,7 @@ func planAdd(pack core.Pack, index *core.Index, projectID, versionNumber, versio
 		return nil, err
 	}
 	// Found now, as adding a project of a kind that can't be added is better found before its dependencies are looked up
-	folder, err := getProjectTypeFolder(*project.ProjectType, version.Loaders, pack.GetCompatibleLoaders())
+	folder, err := getProjectTypeFolder(*project.ProjectType, version.Loaders, pack.GetLoaders())
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +246,7 @@ func Search(pack core.Pack, index core.Index, query, kind string) (*SearchResult
 	notice.Collect(func() { installedProjects = getInstalledProjectIDs(&index) })
 	if kind == KindMod {
 		var loaders []string
-		for _, loader := range pack.GetCompatibleLoaders() {
+		for _, loader := range pack.GetLoaders() {
 			loaders = append(loaders, "categories:"+loader)
 		}
 		// Sinytra Connector runs mods that are made for Fabric, which is why the pack can have them (see runsFabricMods)

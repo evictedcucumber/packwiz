@@ -360,9 +360,9 @@ func getLatestVersion(projectID string, name string, pack core.Pack, releaseType
 	}
 	var loaders []string
 	if viper.GetString("datapack-folder") != "" {
-		loaders = append(pack.GetCompatibleLoaders(), withDatapackPathMRLoaders...)
+		loaders = append(pack.GetLoaders(), withDatapackPathMRLoaders...)
 	} else {
-		loaders = append(pack.GetCompatibleLoaders(), defaultMRLoaders...)
+		loaders = append(pack.GetLoaders(), defaultMRLoaders...)
 	}
 
 	latest, err := latestVersionFor(projectID, name, gameVersions, loaders, releaseType)

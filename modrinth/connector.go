@@ -19,7 +19,7 @@ const (
 // runsFabricMods reports whether a pack can run mods that only have a Fabric version, given the projects it has added:
 // it has to be a NeoForge pack with both Sinytra Connector and Forgified Fabric API.
 func runsFabricMods(pack core.Pack, installedProjects []string) bool {
-	return slices.Contains(pack.GetCompatibleLoaders(), "neoforge") &&
+	return slices.Contains(pack.GetLoaders(), "neoforge") &&
 		slices.Contains(installedProjects, connectorProjectID) &&
 		slices.Contains(installedProjects, forgifiedFabricAPIProjectID)
 }
@@ -36,7 +36,7 @@ func packRunsFabricMods(pack core.Pack) (bool, error) {
 // needsConnector reports whether a version is for Fabric and none of the loaders of the pack, so that the pack only
 // runs it through Sinytra Connector
 func needsConnector(version *modrinthApi.Version, pack core.Pack) bool {
-	packLoaders := pack.GetCompatibleLoaders()
+	packLoaders := pack.GetLoaders()
 	return slices.Contains(version.Loaders, "fabric") &&
 		!slices.ContainsFunc(version.Loaders, func(loader string) bool { return slices.Contains(packLoaders, loader) })
 }

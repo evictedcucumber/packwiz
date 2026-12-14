@@ -560,7 +560,7 @@ func newFileMeta(project *modrinthApi.Project, version *modrinthApi.Version, fil
 		AddedAsDependency: isDependency,
 		ConfigFiles:       &[]string{},
 	}
-	folder, err := getProjectTypeFolder(*project.ProjectType, version.Loaders, pack.GetCompatibleLoaders())
+	folder, err := getProjectTypeFolder(*project.ProjectType, version.Loaders, pack.GetLoaders())
 	if err != nil {
 		return core.Mod{}, err
 	}
