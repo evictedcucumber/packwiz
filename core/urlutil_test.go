@@ -33,3 +33,13 @@ func TestReencodeURLParseError(t *testing.T) {
 		t.Error("expected error for invalid URL, got nil")
 	}
 }
+
+func TestReencodeURLKeepsIPv6Host(t *testing.T) {
+	got, err := ReencodeURL("http://[::1]:8080/a/[b].jar?x=[1]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "http://[::1]:8080/a/%5Bb%5D.jar?x=%5B1%5D"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
