@@ -227,7 +227,7 @@ func TestCacheIndexHandleUpdateIndex(t *testing.T) {
 	}
 }
 
-func TestCacheIndexHandleRemove(t *testing.T) {
+func TestCacheIndexHandleRemoveBlanksWithoutShifting(t *testing.T) {
 	c := CacheIndex{Hashes: map[string][]string{
 		"sha256": {"h0", "h1", "h2"},
 		"md5":    {"m0", "m1", "m2"},
@@ -236,11 +236,11 @@ func TestCacheIndexHandleRemove(t *testing.T) {
 
 	handle.Remove()
 
-	if len(c.Hashes["sha256"]) != 2 || c.Hashes["sha256"][0] != "h0" || c.Hashes["sha256"][1] != "h2" {
-		t.Errorf("c.Hashes[sha256] = %v, want [h0 h2]", c.Hashes["sha256"])
+	if got := c.Hashes["sha256"]; len(got) != 3 || got[0] != "h0" || got[1] != "" || got[2] != "h2" {
+		t.Errorf("c.Hashes[sha256] = %v, want [h0 _ h2] (other handles' indexes must stay valid)", got)
 	}
-	if len(c.Hashes["md5"]) != 2 || c.Hashes["md5"][0] != "m0" || c.Hashes["md5"][1] != "m2" {
-		t.Errorf("c.Hashes[md5] = %v, want [m0 m2]", c.Hashes["md5"])
+	if got := c.Hashes["md5"]; len(got) != 3 || got[0] != "m0" || got[1] != "" || got[2] != "m2" {
+		t.Errorf("c.Hashes[md5] = %v, want [m0 _ m2]", got)
 	}
 }
 
@@ -405,27 +405,6 @@ func TestCacheIndexUpdateVersionRemovesMultipleFiles(t *testing.T) {
 	}
 }
 
-func TestCacheIndexHandleRemoveKeepsSparseFormatsAligned(t *testing.T) {
-	// Remove must shorten every format's list, including one with no value at this index.
-	c := CacheIndex{Hashes: map[string][]string{
-		"sha256":  {"h0", "h1", "h2"},
-		"murmur2": {"", "", "m2"}, // no murmur2 data recorded for index 0 or 1
-	}}
-	// Handle for index 0: its own Hashes snapshot has no murmur2 entry, since
-	// murmur2[0] is empty - this is what a real GetHandleFromHash call would produce.
-	handle := &CacheIndexHandle{index: &c, hashIdx: 0, Hashes: map[string]string{"sha256": "h0"}}
-
-	handle.Remove()
-
-	if got := c.Hashes["sha256"]; len(got) != 2 || got[0] != "h1" || got[1] != "h2" {
-		t.Errorf("c.Hashes[sha256] = %v, want [h1 h2]", got)
-	}
-	// murmur2 must be shifted down too, so index 1 (was index 2) still holds "m2"
-	if got := c.Hashes["murmur2"]; len(got) != 2 || got[1] != "m2" {
-		t.Errorf("c.Hashes[murmur2] = %v, want [_ m2] (m2 shifted down to stay aligned with sha256)", got)
-	}
-}
-
 func TestRemoveIndices(t *testing.T) {
 	got := removeIndices([]string{"a", "b", "c", "d"}, []int{1})
 	want := []string{"a", "c", "d"}
@@ -480,29 +459,6 @@ func TestRemoveIndicesEmpty(t *testing.T) {
 	}
 }
 
-func TestRemoveEmpty(t *testing.T) {
-	got, indices := removeEmpty([]string{"a", "", "b", "", ""})
-	wantList := []string{"a", "b"}
-	wantIndices := []int{1, 3, 4}
-
-	if len(got) != len(wantList) {
-		t.Fatalf("removeEmpty() list = %v, want %v", got, wantList)
-	}
-	for i := range wantList {
-		if got[i] != wantList[i] {
-			t.Errorf("removeEmpty() list[%d] = %q, want %q", i, got[i], wantList[i])
-		}
-	}
-	if len(indices) != len(wantIndices) {
-		t.Fatalf("removeEmpty() indices = %v, want %v", indices, wantIndices)
-	}
-	for i := range wantIndices {
-		if indices[i] != wantIndices[i] {
-			t.Errorf("removeEmpty() indices[%d] = %d, want %d", i, indices[i], wantIndices[i])
-		}
-	}
-}
-
 func TestSelectPreferredHash(t *testing.T) {
 	// Only one candidate present
 	format, hash := selectPreferredHash(map[string]string{"murmur2": "m2"})
@@ -510,8 +466,8 @@ func TestSelectPreferredHash(t *testing.T) {
 		t.Errorf("selectPreferredHash() = (%q, %q), want (murmur2, m2)", format, hash)
 	}
 
-	// Multiple candidates: preferredHashList is ordered weakest to strongest,
-	// and the loop does not break early, so the strongest present format wins.
+	// Multiple candidates: hashStrengthOrder is ordered strongest first
+	// and the first present format wins.
 	format, hash = selectPreferredHash(map[string]string{"murmur2": "m2", "sha256": "s2"})
 	if format != "sha256" || hash != "s2" {
 		t.Errorf("selectPreferredHash() = (%q, %q), want (sha256, s2)", format, hash)

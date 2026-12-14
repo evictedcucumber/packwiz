@@ -1,16 +1,20 @@
 package core
 
 import (
+	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"slices"
 )
@@ -20,14 +24,138 @@ const maxConcurrentDownloads = 8
 
 const UserAgent = "packwiz/packwiz"
 
-func GetWithUA(url string, contentType string) (resp *http.Response, err error) {
-	req, err := http.NewRequest("GET", url, nil)
+// MaxMetadataSize caps how much of a response is read when it is metadata (a Maven listing, a version manifest)
+// rather than a file to download.
+const MaxMetadataSize = 32 << 20
+
+// HTTPClient is the client for all of packwiz's requests. Its transport is a copy of http.DefaultTransport with
+// timeouts for connecting, for the TLS handshake and for the server to start answering, so the global one is left to
+// other libraries. While http.DefaultTransport has been replaced, as tests do with httpmock, requests go through that
+// instead. There is no timeout for the whole request (Client.Timeout), as a mod can be large and its download slow;
+// GetWithUA fails a body that stalls (bodyIdleTimeout).
+var HTTPClient = &http.Client{Transport: newTransport()}
+
+// httpsOnlyClient is HTTPClient that follows a redirect only to an https URL, for what is checked against a pinned
+// or published checksum, where a downgrade would let anyone on the way change the file and its checksum alike.
+var httpsOnlyClient = &http.Client{
+	Transport: HTTPClient.Transport,
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" {
+			return fmt.Errorf("refusing to follow a redirect to %s, which isn't https", req.URL.Redacted())
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	},
+}
+
+// bodyIdleTimeout is how long reading a response body may block before the request fails.
+var bodyIdleTimeout = 60 * time.Second
+
+var errBodyIdle = errors.New("the server stopped sending data")
+
+// transport sends requests through own, unless http.DefaultTransport is no longer stock.
+type transport struct{ own, stock http.RoundTripper }
+
+func newTransport() transport {
+	stock := http.DefaultTransport
+	t, ok := stock.(*http.Transport)
+	if !ok {
+		return transport{own: stock, stock: stock}
+	}
+	t = t.Clone()
+	t.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	t.TLSHandshakeTimeout = 30 * time.Second
+	t.ResponseHeaderTimeout = 60 * time.Second
+	return transport{own: t, stock: stock}
+}
+
+func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if http.DefaultTransport != t.stock {
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	return t.own.RoundTrip(req)
+}
+
+// idleBody cancels its request when a Read blocks for longer than bodyIdleTimeout.
+type idleBody struct {
+	io.ReadCloser
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	timer  *time.Timer
+}
+
+func (b *idleBody) Read(p []byte) (int, error) {
+	b.timer.Reset(bodyIdleTimeout)
+	n, err := b.ReadCloser.Read(p)
+	b.timer.Stop()
+	if err != nil && err != io.EOF {
+		if cause := context.Cause(b.ctx); cause != nil {
+			err = cause
+		}
+	}
+	return n, err
+}
+
+func (b *idleBody) Close() error {
+	b.timer.Stop()
+	b.cancel(nil)
+	return b.ReadCloser.Close()
+}
+
+// GetWithUA makes a GET request with packwiz's User-Agent and the given Accept header. The status is not checked.
+// Closing the body ends the request.
+func GetWithUA(url string, accept string) (resp *http.Response, err error) {
+	return getWithUA(HTTPClient, url, accept)
+}
+
+// GetHTTPSWithUA is GetWithUA, but a redirect to anything other than https fails.
+func GetHTTPSWithUA(url string, accept string) (resp *http.Response, err error) {
+	return getWithUA(httpsOnlyClient, url, accept)
+}
+
+func getWithUA(client *http.Client, url string, accept string) (resp *http.Response, err error) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
+		cancel(nil)
 		return nil, err
 	}
 	req.Header.Set("User-Agent", UserAgent)
-	req.Header.Set("Accept", contentType)
-	return http.DefaultClient.Do(req)
+	req.Header.Set("Accept", accept)
+	resp, err = client.Do(req)
+	if err != nil {
+		cancel(nil)
+		return nil, err
+	}
+	timer := time.AfterFunc(time.Hour, func() { cancel(errBodyIdle) })
+	timer.Stop()
+	resp.Body = &idleBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel, timer: timer}
+	return resp, nil
+}
+
+// GetOKWithUA is GetWithUA that fails, closing the body, unless the status is 2xx.
+func GetOKWithUA(url string, accept string) (*http.Response, error) {
+	resp, err := GetWithUA(url, accept)
+	return requireOK(url, resp, err)
+}
+
+// GetHTTPSOKWithUA is GetOKWithUA, but a redirect to anything other than https fails.
+func GetHTTPSOKWithUA(url string, accept string) (*http.Response, error) {
+	resp, err := GetHTTPSWithUA(url, accept)
+	return requireOK(url, resp, err)
+}
+
+func requireOK(url string, resp *http.Response, err error) (*http.Response, error) {
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("failed to get %s: invalid status code %v", url, resp.StatusCode)
+	}
+	return resp, nil
 }
 
 const DownloadCacheImportFolder = "import"
@@ -73,7 +201,8 @@ func (d *downloadSessionInternal) GetManualDownloads() []ManualDownload {
 }
 
 func (d *downloadSessionInternal) StartDownloads() chan CompletedDownload {
-	downloads := make(chan CompletedDownload)
+	// Buffered for every result, so the workers finish even if the consumer stops reading early
+	downloads := make(chan CompletedDownload, len(d.foundManualDownloads)+len(d.downloadTasks))
 	go func() {
 		for _, found := range d.foundManualDownloads {
 			downloads <- found
@@ -143,7 +272,7 @@ func (d *downloadSessionInternal) SaveIndex() error {
 	if err != nil {
 		return fmt.Errorf("failed to serialise index: %w", err)
 	}
-	err = os.WriteFile(filepath.Join(d.cacheFolder, "index.json"), data, 0644)
+	err = WriteFileAtomic(filepath.Join(d.cacheFolder, "index.json"), data)
 	if err != nil {
 		return fmt.Errorf("failed to write index: %w", err)
 	}
@@ -205,15 +334,10 @@ func downloadNewFile(task *downloadTask, cacheFolder string, hashesToObtain []st
 	hashesToObtain, hashes := getHashListsForDownload(hashesToObtain, task.hashFormat, task.hash)
 	var data io.ReadCloser
 	if task.url != "" {
-		resp, err := GetWithUA(task.url, "application/octet-stream")
+		resp, err := GetOKWithUA(task.url, "application/octet-stream")
 		if err != nil {
 			discardTempFile(tempFile)
 			return CompletedDownload{}, fmt.Errorf("failed to download %s: %w", task.url, err)
-		}
-		if resp.StatusCode != 200 {
-			_ = resp.Body.Close()
-			discardTempFile(tempFile)
-			return CompletedDownload{}, fmt.Errorf("failed to download %s: invalid status code %v", task.url, resp.StatusCode)
 		}
 		data = resp.Body
 	} else {
@@ -243,6 +367,7 @@ func downloadNewFile(task *downloadTask, cacheFolder string, hashesToObtain []st
 	// identical content is safe, as os.Rename atomically replaces the destination.
 	file, err := cacheHandle.CreateFromTemp(tempFile)
 	if err != nil {
+		discardTempFile(tempFile)
 		return CompletedDownload{}, fmt.Errorf("failed to move file %s to cache: %w", cacheHandle.Path(), err)
 	}
 
@@ -255,10 +380,9 @@ func downloadNewFile(task *downloadTask, cacheFolder string, hashesToObtain []st
 }
 
 func selectPreferredHash(hashes map[string]string) (currHashFormat string, currHash string) {
-	for _, hashFormat := range preferredHashList {
+	for _, hashFormat := range hashStrengthOrder {
 		if hash, ok := hashes[hashFormat]; ok {
-			currHashFormat = hashFormat
-			currHash = hash
+			return hashFormat, hash
 		}
 	}
 	return
@@ -268,7 +392,7 @@ func selectPreferredHash(hashes map[string]string) (currHashFormat string, currH
 // and validateHashFormat removed, plus a hashes map holding only the validate hash.
 func getHashListsForDownload(hashesToObtain []string, validateHashFormat string, validateHash string) ([]string, map[string]string) {
 	hashes := make(map[string]string)
-	hashes[validateHashFormat] = validateHash
+	hashes[validateHashFormat] = strings.ToLower(validateHash)
 
 	var cl []string
 	if cacheHashFormat != validateHashFormat {
@@ -314,7 +438,7 @@ func teeHashes(hashesToObtain []string, hashes map[string]string,
 	calculatedHash := mainHasher.HashToString(mainHasher.Sum(nil))
 
 	// Check if the hash of the downloaded file matches the expected hash
-	if strings.ToLower(calculatedHash) != strings.ToLower(validateHash) {
+	if !strings.EqualFold(calculatedHash, validateHash) {
 		return fmt.Errorf(
 			"%s hash of downloaded file does not match with expected hash!\n download hash: %s\n expected hash: %s\n",
 			validateHashFormat, calculatedHash, validateHash)
@@ -348,6 +472,10 @@ func (c *CacheIndex) updateVersion() {
 		// Version 1 could leave empty files in the cache; drop them, and entries whose file is missing.
 		toRemove := []int{}
 		for hashIdx, hash := range c.Hashes[cacheHashFormat] {
+			if !validCacheHash(hash) {
+				toRemove = append(toRemove, hashIdx)
+				continue
+			}
 			stats, err := os.Stat(filepath.Join(c.cachePath, hash[:2], hash[2:]))
 			if err != nil {
 				// failed to open file? Remove it from the cache then
@@ -375,7 +503,25 @@ func (c *CacheIndex) getHashesMap(i int) map[string]string {
 	return hashes
 }
 
+// validCacheHash reports whether hash can be used to make a path in the cache: lower-case hex of a sha256's length.
+// Entries come from a file on disk, so one could otherwise hold "../" or be too short to slice.
+func validCacheHash(hash string) bool {
+	if len(hash) != sha256.Size*2 {
+		return false
+	}
+	for _, r := range hash {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *CacheIndex) GetHandleFromHash(hashFormat string, hash string) *CacheIndexHandle {
+	if hash == "" {
+		// Lists are padded with empty strings where a format has no value, which an empty hash would match
+		return nil
+	}
 	storedHashFmtList, hasStoredHashFmt := c.Hashes[hashFormat]
 	if hasStoredHashFmt {
 		hashIdx := slices.Index(storedHashFmtList, strings.ToLower(hash))
@@ -394,6 +540,9 @@ func (c *CacheIndex) GetHandleFromHash(hashFormat string, hash string) *CacheInd
 // obtain the necessary hash. Only use this for manually downloaded files, as it can rehash every file in the cache, which
 // can be more time-consuming than just redownloading the file and noticing it is already in the index!
 func (c *CacheIndex) GetHandleFromHashForce(hashFormat string, hash string) (*CacheIndexHandle, error) {
+	if hash == "" {
+		return nil, errors.New("no hash to look up")
+	}
 	storedHashFmtList, hasStoredHashFmt := c.Hashes[hashFormat]
 	if hasStoredHashFmt {
 		// Ensure hash list is extended to the length of the cache hash format list
@@ -407,7 +556,7 @@ func (c *CacheIndex) GetHandleFromHashForce(hashFormat string, hash string) (*Ca
 					hashIdx: hashIdx,
 					Hashes:  c.getHashesMap(hashIdx),
 				}, nil
-			} else if curHash == "" {
+			} else if curHash == "" && c.Hashes[cacheHashFormat][hashIdx] != "" {
 				var err error
 				storedHashFmtList[hashIdx], err = c.rehashFile(c.Hashes[cacheHashFormat][hashIdx], hashFormat)
 				if err != nil {
@@ -427,6 +576,9 @@ func (c *CacheIndex) GetHandleFromHashForce(hashFormat string, hash string) (*Ca
 		storedHashFmtList = make([]string, len(c.Hashes[cacheHashFormat]))
 		c.Hashes[hashFormat] = storedHashFmtList
 		for hashIdx, cacheHash := range c.Hashes[cacheHashFormat] {
+			if cacheHash == "" {
+				continue // removed this session
+			}
 			var err error
 			storedHashFmtList[hashIdx], err = c.rehashFile(cacheHash, hashFormat)
 			if err != nil {
@@ -445,10 +597,14 @@ func (c *CacheIndex) GetHandleFromHashForce(hashFormat string, hash string) (*Ca
 }
 
 func (c *CacheIndex) rehashFile(cacheHash string, hashFormat string) (string, error) {
+	if !validCacheHash(cacheHash) {
+		return "", fmt.Errorf("invalid cache hash %q", cacheHash)
+	}
 	file, err := os.Open(filepath.Join(c.cachePath, cacheHash[:2], cacheHash[2:]))
 	if err != nil {
 		return "", err
 	}
+	defer file.Close()
 	validateHasher, err := GetHashImpl(cacheHashFormat)
 	if err != nil {
 		return "", fmt.Errorf("failed to get hasher for rehash: %w", err)
@@ -484,6 +640,9 @@ func (c *CacheIndex) NewHandleFromHashes(hashes map[string]string) (*CacheIndexH
 		}
 		return handle, true
 	}
+	for hashFormat2, hash2 := range hashes {
+		hashes[hashFormat2] = strings.ToLower(hash2)
+	}
 	i := c.nextHashIdx
 	c.nextHashIdx += 1
 	return &CacheIndexHandle{
@@ -498,12 +657,12 @@ func (c *CacheIndex) MoveImportFiles() error {
 		if err != nil {
 			return err
 		}
-		if info.IsDir() {
+		// Walk doesn't follow symlinks, and neither should the import: a link could point at any file of the user's
+		if !info.Mode().IsRegular() {
 			return nil
 		}
 		file, err := os.Open(path)
 		if err != nil {
-			_ = file.Close()
 			return fmt.Errorf("failed to open imported file %s: %w", path, err)
 		}
 		hasher, err := GetHashImpl(cacheHashFormat)
@@ -566,6 +725,8 @@ func (h *CacheIndexHandle) Open() (*os.File, error) {
 	return os.Open(h.Path())
 }
 
+// CreateFromTemp closes temp and moves it into the cache. It never deletes temp, which may not be the caller's to
+// delete (an imported file), so a caller that owns it removes it on failure.
 func (h *CacheIndexHandle) CreateFromTemp(temp *os.File) (*os.File, error) {
 	err := temp.Close()
 	if err != nil {
@@ -573,12 +734,10 @@ func (h *CacheIndexHandle) CreateFromTemp(temp *os.File) (*os.File, error) {
 	}
 	err = os.MkdirAll(filepath.Dir(h.Path()), 0755)
 	if err != nil {
-		_ = os.Remove(temp.Name())
 		return nil, err
 	}
 	err = os.Rename(temp.Name(), h.Path())
 	if err != nil {
-		_ = os.Remove(temp.Name())
 		return nil, err
 	}
 	return os.Open(h.Path())
@@ -605,12 +764,13 @@ func (h *CacheIndexHandle) UpdateIndex() (warnings []error) {
 	return
 }
 
+// Remove blanks the entry in every format, not just this handle's. It doesn't delete it: that would shift the
+// index of every other handle (downloads run concurrently), and an empty sha256 entry is dropped, with the same
+// entry of the other formats, the next time the index is loaded.
 func (h *CacheIndexHandle) Remove() {
-	// Go through every format in the index, not just this handle's, so all the per-format lists stay aligned.
-	for hashFormat := range h.index.Hashes {
-		hashList := h.index.Hashes[hashFormat]
+	for _, hashList := range h.index.Hashes {
 		if h.hashIdx < len(hashList) {
-			h.index.Hashes[hashFormat] = slices.Delete(hashList, h.hashIdx, h.hashIdx+1)
+			hashList[h.hashIdx] = ""
 		}
 	}
 }
@@ -628,11 +788,13 @@ func removeIndices(hashList []string, indices []int) []string {
 	return hashList[:i]
 }
 
-func removeEmpty(hashList []string) ([]string, []int) {
+// removeInvalidCacheHashes drops the entries that are empty or not usable in a path (see validCacheHash), and returns
+// the indexes it dropped so the other formats can follow.
+func removeInvalidCacheHashes(hashList []string) ([]string, []int) {
 	var indices []int
 	i := 0
 	for oldIdx, v := range hashList {
-		if v == "" {
+		if !validCacheHash(v) {
 			indices = append(indices, oldIdx)
 		} else {
 			hashList[i] = v
@@ -680,7 +842,7 @@ func CreateDownloadSession(mods []*Mod, hashesToObtain []string) (DownloadSessio
 	}
 
 	var removedEntries []int
-	cacheIndex.Hashes[cacheHashFormat], removedEntries = removeEmpty(cacheIndex.Hashes[cacheHashFormat])
+	cacheIndex.Hashes[cacheHashFormat], removedEntries = removeInvalidCacheHashes(cacheIndex.Hashes[cacheHashFormat])
 	if len(removedEntries) > 0 {
 		for hashFormat, v := range cacheIndex.Hashes {
 			if hashFormat != cacheHashFormat {
