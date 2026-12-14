@@ -164,7 +164,7 @@ func TestApplyUpdatesGoesOnAfterASourceThatFails(t *testing.T) {
 	search := FindUpdates(pack, []*core.Mod{mods["Alpha"]}, nil)
 
 	updated, errs := ApplyUpdates(&index, search.Offers)
-	if len(updated) != 0 || len(errs) != 1 || errs[0].Error() != "disk full" {
+	if len(updated) != 0 || len(errs) != 1 || errs[0].Error() != "failed to update Alpha: disk full" {
 		t.Errorf("ApplyUpdates() = %d updated, %v, want nothing updated and the reason", len(updated), errs)
 	}
 }

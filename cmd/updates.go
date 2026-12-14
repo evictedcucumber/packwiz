@@ -1,10 +1,12 @@
 package cmd
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 
 	"github.com/evictedcucumber/packwiz/core"
+	"github.com/evictedcucumber/packwiz/internal/ui"
 )
 
 // UpdateOffer is a new version of a mod, which it can be updated to.
@@ -78,6 +80,9 @@ func FindUpdates(pack core.Pack, mods []*core.Mod, progress func(source string))
 			progress(source)
 		}
 		checks, err := core.Updaters[source].CheckUpdate(group, pack)
+		if err == nil && len(checks) != len(group) {
+			err = fmt.Errorf("%s answered %d checks for %d mods", source, len(checks), len(group))
+		}
 		if err != nil {
 			search.Failures = append(search.Failures, UpdateFailure{Name: source, Err: err, Count: len(group)})
 			search.Checked += len(group)
@@ -101,29 +106,23 @@ func FindUpdates(pack core.Pack, mods []*core.Mod, progress func(source string))
 
 // ApplyUpdates updates the mods of the offers, each by its source, and writes their metadata files and puts them in the
 // index, which is for the caller to write along with the pack (see core.Pack.SaveIndex). It returns the mods that were
-// updated and the errors of what wasn't: an update that fails doesn't stop the others.
+// updated and the errors of what wasn't: each mod is updated on its own, so an update that fails doesn't stop the others.
 func ApplyUpdates(index *core.Index, offers []UpdateOffer) (updated []*core.Mod, errs []error) {
 	bySource := make(map[string][]UpdateOffer)
 	for _, offer := range offers {
 		bySource[offer.Source] = append(bySource[offer.Source], offer)
 	}
 	for _, source := range slices.Sorted(maps.Keys(bySource)) {
-		group := bySource[source]
-		mods := make([]*core.Mod, len(group))
-		states := make([]interface{}, len(group))
-		for i, offer := range group {
-			mods[i], states[i] = offer.Mod, offer.state
-		}
-		if err := core.Updaters[source].DoUpdate(mods, states); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		for _, mod := range mods {
-			if err := index.SaveMod(mod); err != nil {
-				errs = append(errs, err)
+		for _, offer := range bySource[source] {
+			if err := core.Updaters[source].DoUpdate([]*core.Mod{offer.Mod}, []interface{}{offer.state}); err != nil {
+				errs = append(errs, fmt.Errorf("failed to update %s: %w", ui.Printable(offer.Mod.Name), err))
 				continue
 			}
-			updated = append(updated, mod)
+			if err := index.SaveMod(offer.Mod); err != nil {
+				errs = append(errs, fmt.Errorf("failed to save %s: %w", ui.Printable(offer.Mod.Name), err))
+				continue
+			}
+			updated = append(updated, offer.Mod)
 		}
 	}
 	return updated, errs

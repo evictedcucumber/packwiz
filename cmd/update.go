@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -15,9 +16,14 @@ import (
 var UpdateCmd = &cobra.Command{
 	Use:     "update [name]",
 	Short:   "Update a mod, or all of them with --all",
-	Long:    "Update a mod, or all of them with --all.\n\n" + modRefHelp,
+	Long:    "Update a mod, or all of them with --all. The exit status is 1 if a check or an update failed.\n\n" + modRefHelp,
 	Aliases: []string{"upgrade"},
-	Args:    cobra.MaximumNArgs(1),
+	Args: func(cmd *cobra.Command, args []string) error {
+		if all, _ := cmd.Flags().GetBool("all"); all && len(args) > 0 {
+			return errors.New("a mod can't be given with --all")
+		}
+		return cobra.MaximumNArgs(1)(cmd, args)
+	},
 	Run: func(cmd *cobra.Command, args []string) {
 		// TODO: --check flag?
 		// TODO: specify multiple files to update at once?
@@ -25,159 +31,142 @@ var UpdateCmd = &cobra.Command{
 		ui.Muted.Println("Loading modpack...")
 		pack, err := core.LoadPack()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 		index, err := pack.LoadIndex()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 
-		var singleUpdatedName string
+		var ok bool
 		if viper.GetBool("update.all") {
-			ui.Muted.Println("Reading metadata files...")
-			mods, err := index.LoadAllMods()
-			if err != nil {
-				ui.Error.Printf("Failed to update all files: %v\n", err)
-				os.Exit(1)
-			}
-
-			ui.Muted.Println("Checking for updates...")
-			search := FindUpdates(pack, mods, nil)
-			for _, mod := range search.Unsupported {
-				ui.Warning.Printf("A supported update system for \"%s\" cannot be found.\n", mod.Name)
-			}
-			for _, failure := range search.Failures {
-				// TODO: do we return err code 1?
-				ui.Error.Printf("Failed to check updates for %s: %s\n", failure.Name, failure.Err.Error())
-			}
-			for _, mod := range search.Pinned {
-				ui.Muted.Printf("Update skipped for pinned mod %s\n", mod.Name)
-			}
-
-			if len(search.Offers) == 0 {
-				if failedChecks := search.FailedChecks(); failedChecks > 0 {
-					// Not knowing whether a file has an update isn't being up to date
-					noun := "files"
-					if failedChecks == 1 {
-						noun = "file"
-					}
-					ui.Warning.Printf("No updates found, but %d %s could not be checked.\n", failedChecks, noun)
-					return
-				}
-				ui.Success.Println("All files are up to date!")
-				return
-			}
-
-			ui.Bold.Println("Updates found:")
-			for _, offer := range search.Offers {
-				fmt.Printf("%s: %s\n", ui.Bold.Sprint(offer.Mod.Name), StyleUpdate(offer.Change))
-			}
-
-			if !cmdshared.PromptYesNo("Do you want to update? [Y/n]: ") {
-				ui.Warning.Println("Cancelled!")
-				return
-			}
-
-			_, errs := ApplyUpdates(&index, search.Offers)
-			for _, err := range errs {
-				// TODO: do we return err code 1?
-				ui.Error.Println(err.Error())
-			}
+			ok = updateAll(pack, index)
 		} else {
 			if len(args) < 1 || len(args[0]) == 0 {
-				ui.Error.Println("Must specify a valid file, or use the --all flag!")
+				ui.Error.For(os.Stderr).Println("Must specify a valid file, or use the --all flag!")
 				os.Exit(1)
 			}
-			modPath := findMod(index, args[0])
-			modData, err := core.LoadMod(modPath)
-			if err != nil {
-				ui.Error.Println(err)
-				os.Exit(1)
-			}
-			if modData.Pin {
-				ui.Error.Println("Version is pinned; run the unpin command to allow updating")
-				os.Exit(1)
-			}
-			singleUpdatedName = modData.Name
-			updaterFound := false
-			for k := range modData.Update {
-				updater, ok := core.Updaters[k]
-				if !ok {
-					continue
-				}
-				updaterFound = true
-
-				check, err := updater.CheckUpdate([]*core.Mod{&modData}, pack)
-				if err != nil {
-					ui.Error.Println(err)
-					os.Exit(1)
-				}
-				if len(check) != 1 {
-					ui.Error.Println("Invalid update check response")
-					os.Exit(1)
-				}
-
-				if check[0].Error != nil {
-					ui.Error.Printf("Failed to check updates for %s: %s\n", modData.Name, check[0].Error.Error())
-					os.Exit(1)
-				}
-
-				if check[0].UpdateAvailable {
-					ui.Info.Printf("Update available: %s\n", StyleUpdate(check[0].UpdateString))
-
-					err = updater.DoUpdate([]*core.Mod{&modData}, []interface{}{check[0].CachedState})
-					if err != nil {
-						ui.Error.Println(err)
-						os.Exit(1)
-					}
-
-					format, hash, err := modData.Write()
-					if err != nil {
-						ui.Error.Println(err)
-						os.Exit(1)
-					}
-					err = index.RefreshFileWithHash(modPath, format, hash, true)
-					if err != nil {
-						ui.Error.Println(err)
-						os.Exit(1)
-					}
-				} else {
-					ui.Success.Printf("\"%s\" is already up to date!\n", ui.Bold.Sprint(modData.Name))
-					return
-				}
-
-				break
-			}
-			if !updaterFound {
-				// TODO: use file name instead of Name when len(Name) == 0 in all places?
-				ui.Error.Println("A supported update system for \"" + modData.Name + "\" cannot be found.")
-				os.Exit(1)
-			}
+			ok = updateOne(pack, index, args[0])
 		}
-
-		err = index.Write()
-		if err != nil {
-			ui.Error.Println(err)
+		if !ok {
 			os.Exit(1)
-		}
-		err = pack.UpdateIndexHash()
-		if err != nil {
-			ui.Error.Println(err)
-			os.Exit(1)
-		}
-		err = pack.Write()
-		if err != nil {
-			ui.Error.Println(err)
-			os.Exit(1)
-		}
-		if viper.GetBool("update.all") {
-			ui.Success.Println("Files updated!")
-		} else {
-			ui.Success.Printf("\"%s\" updated!\n", ui.Bold.Sprint(singleUpdatedName))
 		}
 	},
+}
+
+// failUpdate says what went wrong with an update, on stderr.
+func failUpdate(format string, args ...any) {
+	ui.Error.For(os.Stderr).Printf(format+"\n", args...)
+}
+
+// updateAll is "packwiz update --all", and reports whether everything went well: no check and no update failed.
+func updateAll(pack core.Pack, index core.Index) bool {
+	ui.Muted.Println("Reading metadata files...")
+	mods, err := index.LoadAllMods()
+	if err != nil {
+		failUpdate("Failed to update all files: %v", err)
+		return false
+	}
+
+	ui.Muted.Println("Checking for updates...")
+	search := FindUpdates(pack, mods, nil)
+	for _, mod := range search.Unsupported {
+		ui.Warning.Printf("A supported update system for \"%s\" cannot be found.\n", ui.Printable(mod.Name))
+	}
+	for _, failure := range search.Failures {
+		failUpdate("Failed to check updates for %s: %s", ui.Printable(failure.Name), ui.Printable(failure.Err.Error()))
+	}
+	for _, mod := range search.Pinned {
+		ui.Muted.Printf("Update skipped for pinned mod %s\n", ui.Printable(mod.Name))
+	}
+	checksOK := search.FailedChecks() == 0
+
+	if len(search.Offers) == 0 {
+		if !checksOK {
+			// Not knowing whether a file has an update isn't being up to date
+			noun := "files"
+			if search.FailedChecks() == 1 {
+				noun = "file"
+			}
+			ui.Warning.Printf("No updates found, but %d %s could not be checked.\n", search.FailedChecks(), noun)
+			return false
+		}
+		ui.Success.Println("All files are up to date!")
+		return true
+	}
+
+	ui.Bold.Println("Updates found:")
+	for _, offer := range search.Offers {
+		fmt.Printf("%s: %s\n", ui.Bold.Sprint(ui.Printable(offer.Mod.Name)), StyleUpdate(ui.Printable(offer.Change)))
+	}
+
+	if !cmdshared.PromptYesNo("Do you want to update? [Y/n]: ") {
+		ui.Warning.Println("Cancelled!")
+		return checksOK
+	}
+
+	updated, errs := ApplyUpdates(&index, search.Offers)
+	for _, err := range errs {
+		failUpdate("%s", ui.Printable(err.Error()))
+	}
+	// What was updated is saved even if the rest wasn't
+	if len(updated) > 0 {
+		if err := pack.SaveIndex(index); err != nil {
+			failUpdate("%v", err)
+			return false
+		}
+	}
+	if len(errs) > 0 {
+		ui.Warning.Printf("%d of %d updates failed.\n", len(errs), len(search.Offers))
+		return false
+	}
+	ui.Success.Println("Files updated!")
+	return checksOK
+}
+
+// updateOne is "packwiz update <name>", and reports whether it went well.
+func updateOne(pack core.Pack, index core.Index, ref string) bool {
+	modPath := findMod(index, ref)
+	mod, err := core.LoadMod(modPath)
+	if err != nil {
+		failUpdate("%v", err)
+		return false
+	}
+	name := ui.Printable(mod.Name)
+	if mod.Pin {
+		failUpdate("Version is pinned; run the unpin command to allow updating")
+		return false
+	}
+
+	search := FindUpdates(pack, []*core.Mod{&mod}, nil)
+	switch {
+	case len(search.Unsupported) > 0:
+		// TODO: use file name instead of Name when len(Name) == 0 in all places?
+		failUpdate("A supported update system for \"%s\" cannot be found.", name)
+		return false
+	case len(search.Failures) > 0:
+		failUpdate("Failed to check updates for %s: %s", name, ui.Printable(search.Failures[0].Err.Error()))
+		return false
+	case len(search.Offers) == 0:
+		ui.Success.Printf("\"%s\" is already up to date!\n", ui.Bold.Sprint(name))
+		return true
+	}
+
+	// Offers come in the order of the sources' names, so the same source answers every time
+	offer := search.Offers[0]
+	ui.Info.Printf("Update available: %s\n", StyleUpdate(ui.Printable(offer.Change)))
+	if _, errs := ApplyUpdates(&index, []UpdateOffer{offer}); len(errs) > 0 {
+		failUpdate("%s", ui.Printable(errs[0].Error()))
+		return false
+	}
+	if err := pack.SaveIndex(index); err != nil {
+		failUpdate("%v", err)
+		return false
+	}
+	ui.Success.Printf("\"%s\" updated!\n", ui.Bold.Sprint(name))
+	return true
 }
 
 // StyleUpdate shows what an updater says an update is, which is usually "old -> new", with the old and the new set apart

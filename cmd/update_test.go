@@ -78,10 +78,28 @@ func setUpdateAll(t *testing.T) {
 	})
 }
 
-func updateAll(t *testing.T) string {
+// callUpdateAll runs update --all up to the exit, which it leaves to the caller, and says whether it went well.
+func callUpdateAll(t *testing.T) bool {
+	t.Helper()
+	pack, err := core.LoadPack()
+	if err != nil {
+		t.Fatalf("LoadPack() returned error: %v", err)
+	}
+	index, err := pack.LoadIndex()
+	if err != nil {
+		t.Fatalf("LoadIndex() returned error: %v", err)
+	}
+	return updateAll(pack, index)
+}
+
+// runUpdateAll is update --all, with what it printed on stdout and then on stderr, and whether it went well.
+func runUpdateAll(t *testing.T) (out string, ok bool) {
 	t.Helper()
 	setUpdateAll(t)
-	return cmdtest.CaptureStdout(t, func() { UpdateCmd.Run(UpdateCmd, nil) })
+	errOut := cmdtest.CaptureStderr(t, func() {
+		out = cmdtest.CaptureStdout(t, func() { ok = callUpdateAll(t) })
+	})
+	return out + errOut, ok
 }
 
 func TestUpdateAllDoesNotSayEverythingIsUpToDateWhenNoCheckWorked(t *testing.T) {
@@ -90,7 +108,10 @@ func TestUpdateAllDoesNotSayEverythingIsUpToDateWhenNoCheckWorked(t *testing.T) 
 		"Beta":  {Error: errors.New("boom b")},
 	}}, "Alpha", "Beta")
 
-	out := updateAll(t)
+	out, ok := runUpdateAll(t)
+	if ok {
+		t.Error("update --all went well although a check failed, want it to fail (exit status 1)")
+	}
 
 	for _, want := range []string{
 		"Failed to check updates for Alpha: boom a\n",
@@ -111,7 +132,10 @@ func TestUpdateAllCountsOnlyTheFilesThatCouldNotBeChecked(t *testing.T) {
 		"Alpha": {Error: errors.New("boom")},
 	}}, "Alpha", "Beta")
 
-	out := updateAll(t)
+	out, ok := runUpdateAll(t)
+	if ok {
+		t.Error("update --all went well although a check failed, want it to fail (exit status 1)")
+	}
 
 	if want := "No updates found, but 1 file could not be checked.\n"; !strings.Contains(out, want) {
 		t.Errorf("output missing %q (one file, so not \"files\"):\n%s", want, out)
@@ -124,7 +148,10 @@ func TestUpdateAllCountsOnlyTheFilesThatCouldNotBeChecked(t *testing.T) {
 func TestUpdateAllCountsEveryFileOfAnUpdaterThatFailedAsAWhole(t *testing.T) {
 	setUpUpdateFixture(t, fakeUpdater{err: errors.New("no network")}, "Alpha", "Beta", "Gamma")
 
-	out := updateAll(t)
+	out, ok := runUpdateAll(t)
+	if ok {
+		t.Error("update --all went well although a check failed, want it to fail (exit status 1)")
+	}
 
 	for _, want := range []string{
 		"Failed to check updates for fake: no network\n",
@@ -143,7 +170,7 @@ func TestUpdateAllSaysEverythingIsUpToDateWhenItIs(t *testing.T) {
 	setUpUpdateFixture(t, fakeUpdater{}, "Alpha", "Beta")
 	setUpdateAll(t)
 
-	plain, coloured := cmdtest.AssertColourOnlyAdds(t, func() { UpdateCmd.Run(UpdateCmd, nil) })
+	plain, coloured := cmdtest.AssertColourOnlyAdds(t, func() { _ = cmdtest.CaptureStderr(t, func() { callUpdateAll(t) }) })
 
 	if want := "All files are up to date!\n"; !strings.HasSuffix(plain, want) {
 		t.Errorf("output = %q, want it to end with %q", plain, want)
@@ -162,10 +189,9 @@ func TestUpdateAllSaysWhatCouldNotBeCheckedInColour(t *testing.T) {
 	}}, "Alpha")
 	setUpdateAll(t)
 
-	_, coloured := cmdtest.AssertColourOnlyAdds(t, func() { UpdateCmd.Run(UpdateCmd, nil) })
+	_, coloured := cmdtest.AssertColourOnlyAdds(t, func() { _ = cmdtest.CaptureStderr(t, func() { callUpdateAll(t) }) })
 
 	for name, want := range map[string]string{
-		"what failed":         ui.Error.Sprint("Failed to check updates for Alpha: boom") + "\n",
 		"what that leaves us": ui.Warning.Sprint("No updates found, but 1 file could not be checked.") + "\n",
 	} {
 		if !strings.Contains(coloured, want) {
@@ -182,7 +208,10 @@ func TestUpdateAllOffersTheUpdatesThatWereFoundEvenWhenACheckFailed(t *testing.T
 	}}, "Alpha", "Beta")
 	cmdtest.SetStdin(t, "n\n")
 
-	out := updateAll(t)
+	out, ok := runUpdateAll(t)
+	if ok {
+		t.Error("update --all went well although a check failed, want it to fail (exit status 1)")
+	}
 
 	for _, want := range []string{
 		"Failed to check updates for Beta: boom\n",
