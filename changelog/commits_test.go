@@ -326,3 +326,62 @@ func TestNoteBump(t *testing.T) {
 		})
 	}
 }
+
+func TestForgedFooterInANameIsNotBreaking(t *testing.T) {
+	forged := "Evil\n\nBREAKING CHANGE: x"
+	// What git's message writer produces for such a name has no line break in it, so nothing is read as a footer
+	got := ChangesFromCommits([]Commit{commit("fix(mods): add " + strings.Join(strings.Fields(forged), " ") + " 1.0 (client)")})
+	if len(got) != 1 || got[0].Breaking || got[0].Bump() == BumpMajor {
+		t.Errorf("a name with a footer in it gave %+v, want one change that isn't breaking", got)
+	}
+	// A footer that isn't the last paragraph (as in a name written into the body) doesn't count either
+	if hasBreakingFooter("BREAKING CHANGE: x\n\nmore text") {
+		t.Error("a breaking footer that isn't in the last paragraph was believed")
+	}
+	if !hasBreakingFooter("text\n\nBREAKING CHANGE: x") {
+		t.Error("a breaking footer in the last paragraph was missed")
+	}
+}
+
+func TestQuotedVersionsAndPathsAreReadBack(t *testing.T) {
+	tests := []struct {
+		subject string
+		want    Change
+	}{
+		{`feat(mods): add Sodium "1.0 beta" (client)`, Change{Kind: ModAdded, Name: "Sodium", Side: core.ClientSide, To: "1.0 beta"}},
+		{`feat(mods): add Fabric API "" (both)`, Change{Kind: ModAdded, Name: "Fabric API", Side: core.UniversalSide, To: ""}},
+		{`fix(mods): update Iris "1.0 beta" -> "1.0 rc" (client)`, Change{Kind: ModUpdated, Name: "Iris", Side: core.ClientSide, From: "1.0 beta", To: "1.0 rc"}},
+		{`fix(config): add "my config"`, Change{Kind: FileAdded, Path: "my config"}},
+		{`fix(config): change "config/a b.json"`, Change{Kind: FileChanged, Path: "config/a b.json"}},
+	}
+	for _, tt := range tests {
+		got := ChangesFromCommits([]Commit{commit(tt.subject)})
+		if len(got) != 1 || got[0] != tt.want {
+			t.Errorf("%q read as %+v, want %+v", tt.subject, got, tt.want)
+		}
+	}
+}
+
+func TestBulletsOutsideTheirScopeAreNotChanges(t *testing.T) {
+	got := ChangesFromCommits([]Commit{commit("chore(deps): bump things", "- add Sodium 1.0 (client)")})
+	if len(got) != 0 {
+		t.Errorf("a bullet in a commit for another scope gave %+v, want nothing", got)
+	}
+}
+
+func TestSquashKeepsDifferentFilesWithTheSameModNameApart(t *testing.T) {
+	// A log carries no paths, but squash is given them by anything that does
+	got := squash([]Change{
+		{Kind: ModAdded, Path: "mods/a.pw.toml", Name: "Sodium", Side: core.ClientSide, To: "1"},
+		{Kind: ModAdded, Path: "mods/b.pw.toml", Name: "Sodium", Side: core.ClientSide, To: "2"},
+		{Kind: ModUpdated, Path: "mods/a.pw.toml", Name: "Sodium", Side: core.ClientSide, From: "1", To: "3"},
+	})
+	want := []Change{
+		// The net change of a mod doesn't carry its path
+		{Kind: ModAdded, Name: "Sodium", Side: core.ClientSide, To: "3"},
+		{Kind: ModAdded, Name: "Sodium", Side: core.ClientSide, To: "2"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("squash() =\n%+v\nwant\n%+v", got, want)
+	}
+}
