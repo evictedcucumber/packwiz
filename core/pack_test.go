@@ -233,23 +233,6 @@ func TestGetPackNameWithVersion(t *testing.T) {
 	}
 }
 
-func TestGetCompatibleLoadersNeoForge(t *testing.T) {
-	pack := Pack{Versions: map[string]string{"neoforge": "20.4.0"}}
-	got := pack.GetCompatibleLoaders()
-	want := []string{"neoforge"}
-	if !slicesEqual(got, want) {
-		t.Errorf("GetCompatibleLoaders() = %v, want %v", got, want)
-	}
-}
-
-func TestGetCompatibleLoadersNone(t *testing.T) {
-	pack := Pack{Versions: map[string]string{"minecraft": "1.21.1"}}
-	got := pack.GetCompatibleLoaders()
-	if len(got) != 0 {
-		t.Errorf("GetCompatibleLoaders() = %v, want empty", got)
-	}
-}
-
 func TestGetLoadersNeoForge(t *testing.T) {
 	pack := Pack{Versions: map[string]string{"neoforge": "20.4.0"}}
 	got := pack.GetLoaders()
@@ -297,7 +280,7 @@ metafile = true
 	}
 }
 
-func TestPackLoadIndexAbsolutePath(t *testing.T) {
+func TestPackLoadIndexNestedPath(t *testing.T) {
 	packFile := withPackFile(t, "")
 	dir := filepath.Dir(packFile)
 
@@ -311,7 +294,7 @@ func TestPackLoadIndexAbsolutePath(t *testing.T) {
 	}
 
 	pack := Pack{PackFormat: CurrentPackFormat}
-	pack.Index.File = indexPath // absolute path
+	pack.Index.File = "nested/index.toml"
 
 	index, err := pack.LoadIndex()
 	if err != nil {

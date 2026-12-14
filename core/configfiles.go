@@ -49,6 +49,9 @@ type ConfigFileTree struct {
 // claimsPath reports whether an entry from a mod's ConfigFiles accounts for a path relative to the pack. An entry
 // ending in "/" claims everything under that folder; any other entry claims only that exact path.
 func claimsPath(entry, p string) bool {
+	if entry == "" {
+		return false
+	}
 	if strings.HasSuffix(entry, "/") {
 		return strings.HasPrefix(p, entry)
 	}
@@ -72,7 +75,7 @@ func ConfigEntry(rel string, isDir bool, configDir string) string {
 // claims path, a path relative to the pack as the index has it. configDir is the pack's config folder, as for
 // ConfigEntry.
 func EntryClaims(entry, configDir, path string) bool {
-	if configDir != "" {
+	if entry != "" && configDir != "" {
 		entry = configDir + "/" + entry
 	}
 	return claimsPath(entry, path)
@@ -96,7 +99,10 @@ func ClaimingEntries(entries []string, configDir, path string) []string {
 func resolveClaims(entries []string, prefix string, paths []string, claimed map[string]bool) (files, missing []string) {
 	claims := make([]string, len(entries))
 	for i, entry := range entries {
-		claims[i] = prefix + entry
+		// An empty entry claims nothing, not the whole of the config folder
+		if entry != "" {
+			claims[i] = prefix + entry
+		}
 	}
 	for _, p := range paths {
 		if slices.ContainsFunc(claims, func(claim string) bool { return claimsPath(claim, p) }) {
@@ -183,4 +189,21 @@ func (in Index) ConfigFileTree(mods []*Mod, pack Pack) (ConfigFileTree, error) {
 		}
 	}
 	return tree, nil
+}
+
+// claimEntry adds path to entries, and reports whether it did: false if it was there, or is empty, which would claim
+// everything in the config folder.
+func claimEntry(entries []string, path string) ([]string, bool) {
+	if path == "" || slices.Contains(entries, path) {
+		return entries, false
+	}
+	return append(entries, path), true
+}
+
+// unclaimEntry takes path out of entries, however many times it is there, and reports whether it was there.
+func unclaimEntry(entries []string, path string) ([]string, bool) {
+	if !slices.Contains(entries, path) {
+		return entries, false
+	}
+	return slices.DeleteFunc(entries, func(entry string) bool { return entry == path }), true
 }

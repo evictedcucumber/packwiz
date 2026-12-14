@@ -1,12 +1,12 @@
 package core
 
 import (
+	"bytes"
 	"errors"
-	"io"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -61,25 +61,24 @@ func (m *Mod) EnsureConfigFiles() {
 }
 
 // ClaimConfigFile adds path to m's ConfigFiles, allocating it first if m doesn't have one yet. It reports whether it
-// added path: false if m's ConfigFiles already had it.
+// added path: false if m's ConfigFiles already had it, or path is empty.
 func (m *Mod) ClaimConfigFile(path string) bool {
 	m.EnsureConfigFiles()
-	if slices.Contains(*m.ConfigFiles, path) {
-		return false
-	}
-	*m.ConfigFiles = append(*m.ConfigFiles, path)
-	return true
+	var added bool
+	*m.ConfigFiles, added = claimEntry(*m.ConfigFiles, path)
+	return added
 }
 
 // UnclaimConfigFile takes path out of m's ConfigFiles, however many times it is there. It reports whether it removed
 // anything: false if m didn't have path. An emptied ConfigFiles is left empty rather than nil, so the field stays there
 // to fill in.
 func (m *Mod) UnclaimConfigFile(path string) bool {
-	if m.ConfigFiles == nil || !slices.Contains(*m.ConfigFiles, path) {
+	if m.ConfigFiles == nil {
 		return false
 	}
-	*m.ConfigFiles = slices.DeleteFunc(*m.ConfigFiles, func(entry string) bool { return entry == path })
-	return true
+	var removed bool
+	*m.ConfigFiles, removed = unclaimEntry(*m.ConfigFiles, path)
+	return removed
 }
 
 // ModDependency represents another project that this mod depends on, as reported by its source.
@@ -140,6 +139,9 @@ func DecodeMod(data []byte) (Mod, error) {
 	if _, err := toml.Decode(string(data), &mod); err != nil {
 		return Mod{}, err
 	}
+	if mod.FileName != "" && !IsLocalSlashPath(mod.FileName) {
+		return Mod{}, fmt.Errorf("filename %q is not a path inside the mod's folder: it must be written with forward slashes and without \"..\"", mod.FileName)
+	}
 	mod.updateData = make(map[string]interface{})
 	// Parse each updater's data with its own Updater
 	for k, v := range mod.Update {
@@ -165,34 +167,24 @@ func (m *Mod) SetMetaPath(metaFile string) string {
 
 // Write saves the mod file, returning a hash format and the value of the hash of the saved file
 func (m Mod) Write() (string, string, error) {
-	f, err := os.Create(m.metaFile)
-	if err != nil {
-		// Attempt to create the containing directory
-		err2 := os.MkdirAll(filepath.Dir(m.metaFile), os.ModePerm)
-		if err2 == nil {
-			f, err = os.Create(m.metaFile)
-		}
-		if err != nil {
-			return "sha256", "", err
-		}
+	var buf bytes.Buffer
+	enc := toml.NewEncoder(&buf)
+	enc.Indent = ""
+	if err := enc.Encode(m); err != nil {
+		return "sha256", "", err
 	}
 
 	h, err := GetHashImpl("sha256")
 	if err != nil {
-		_ = f.Close()
 		return "", "", err
 	}
-	w := io.MultiWriter(h, f)
-
-	enc := toml.NewEncoder(w)
-	enc.Indent = ""
-	err = enc.Encode(m)
+	_, _ = h.Write(buf.Bytes())
 	hashString := h.HashToString(h.Sum(nil))
-	if err != nil {
-		_ = f.Close()
-		return "sha256", hashString, err
+
+	if err := os.MkdirAll(filepath.Dir(m.metaFile), os.ModePerm); err != nil {
+		return "sha256", "", err
 	}
-	return "sha256", hashString, f.Close()
+	return "sha256", hashString, WriteFileAtomic(m.metaFile, buf.Bytes())
 }
 
 // GetParsedUpdateData can be used to retrieve updater-specific information after parsing a mod file
@@ -215,9 +207,10 @@ func (m Mod) GetFilePath() string {
 	return m.metaFile
 }
 
-// GetDestFilePath returns the path of the destination file of the mod
+// GetDestFilePath returns the path of the destination file of the mod, which is in the folder of its metadata file
+// whatever FileName is (see DecodeMod)
 func (m Mod) GetDestFilePath() string {
-	return filepath.Join(filepath.Dir(m.metaFile), filepath.FromSlash(m.FileName))
+	return withinRoot(filepath.Dir(m.metaFile), m.FileName)
 }
 
 var slugifyRegex1 = regexp.MustCompile(`\(.*\)`)

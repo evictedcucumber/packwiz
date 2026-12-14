@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -470,7 +471,10 @@ func TestIndexFilesToMemoryRepAndBackSingle(t *testing.T) {
 		{File: "mods/a.jar", Hash: "ha"},
 	}
 
-	mem := rep.toMemoryRep()
+	mem, err := rep.toMemoryRep()
+	if err != nil {
+		t.Fatalf("toMemoryRep() returned error: %v", err)
+	}
 	if len(mem) != 2 {
 		t.Fatalf("toMemoryRep() len = %d, want 2", len(mem))
 	}
@@ -500,7 +504,10 @@ func TestIndexFilesMultipleAliasRoundTrip(t *testing.T) {
 		{File: "mods/b.jar", Hash: "h3"},
 	}
 
-	mem := rep.toMemoryRep()
+	mem, err := rep.toMemoryRep()
+	if err != nil {
+		t.Fatalf("toMemoryRep() returned error: %v", err)
+	}
 	if len(mem) != 2 {
 		t.Fatalf("toMemoryRep() len = %d, want 2", len(mem))
 	}
@@ -547,7 +554,10 @@ func TestIndexFilesAliasEmptyStringNormalisedToClean(t *testing.T) {
 	rep := indexFilesTomlRepresentation{
 		{File: "mods/a.jar", Alias: ""},
 	}
-	mem := rep.toMemoryRep()
+	mem, err := rep.toMemoryRep()
+	if err != nil {
+		t.Fatalf("toMemoryRep() returned error: %v", err)
+	}
 	entry, ok := mem["mods/a.jar"].(*indexFile)
 	if !ok {
 		t.Fatalf("expected mods/a.jar entry to be *indexFile, got %T", mem["mods/a.jar"])
@@ -726,6 +736,45 @@ func TestIndexRefreshQuietlyWritesNothingToStdout(t *testing.T) {
 		if _, ok := idx.Files[p]; !ok {
 			t.Errorf("expected %s to be added to the index", p)
 		}
+	}
+}
+
+// A progress bar is redrawn in place with cursor codes, so on a pipe or a file it is noise, and how many frames get
+// written is down to timing: Refresh draws one only on a terminal
+func TestIndexRefreshDrawsNoProgressBarOffATerminal(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "pack.toml"), "name = \"Test\"\n")
+	mustWriteFile(t, filepath.Join(dir, "index.toml"), "")
+	mustWriteFile(t, filepath.Join(dir, "config", "a.json"), "{}")
+	mustWriteFile(t, filepath.Join(dir, "config", "b.json"), "{}")
+
+	oldPackFile := viper.GetString("pack-file")
+	viper.Set("pack-file", filepath.Join(dir, "pack.toml"))
+	t.Cleanup(func() { viper.Set("pack-file", oldPackFile) })
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe() returned error: %v", err)
+	}
+	oldStdout := os.Stdout
+	os.Stdout = w
+	// Often enough for the bar's frames, which are drawn as it completes, to show up if there were any
+	var refreshErr error
+	for range 50 {
+		idx := Index{HashFormat: "sha256", indexFile: filepath.Join(dir, "index.toml"), packRoot: dir, Files: IndexFiles{}}
+		if refreshErr = idx.Refresh(); refreshErr != nil {
+			break
+		}
+	}
+	os.Stdout = oldStdout
+	_ = w.Close()
+
+	if refreshErr != nil {
+		t.Fatalf("Refresh() returned error: %v", refreshErr)
+	}
+	out, _ := io.ReadAll(r)
+	if len(out) != 0 {
+		t.Errorf("Refresh() wrote %q to a pipe, want nothing", out)
 	}
 }
 
@@ -929,5 +978,48 @@ func TestTheServerPacksFilesAreNotInTheIndex(t *testing.T) {
 		if p != "config/config.txt" {
 			t.Errorf("expected %s to be left out of the index", p)
 		}
+	}
+}
+
+func TestIndexRefreshSkipsAFileTheIndexCouldNotLoadAgain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a backslash separates folders on Windows")
+	}
+	dir := t.TempDir()
+	packFile := filepath.Join(dir, "pack.toml")
+	indexFilePath := filepath.Join(dir, "index.toml")
+	mustWriteFile(t, packFile, "name = \"Test\"\n")
+	mustWriteFile(t, indexFilePath, "")
+	mustWriteFile(t, filepath.Join(dir, "config", "ok.cfg"), "ok")
+	mustWriteFile(t, filepath.Join(dir, "config", `foo\bar.cfg`), "bad")
+
+	oldPackFile := viper.GetString("pack-file")
+	viper.Set("pack-file", packFile)
+	oldNoHashes := viper.GetBool("no-internal-hashes")
+	viper.Set("no-internal-hashes", false)
+	t.Cleanup(func() {
+		viper.Set("pack-file", oldPackFile)
+		viper.Set("no-internal-hashes", oldNoHashes)
+	})
+
+	idx := Index{HashFormat: "sha256", indexFile: indexFilePath, packRoot: dir, Files: IndexFiles{}}
+	notices, err := idx.RefreshQuietly()
+	if err != nil {
+		t.Fatalf("RefreshQuietly() returned error: %v", err)
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0], `config/foo\bar.cfg`) {
+		t.Errorf("notices = %q, want one about config/foo\\bar.cfg", notices)
+	}
+	if _, ok := idx.Files["config/ok.cfg"]; !ok {
+		t.Error("expected config/ok.cfg to be indexed")
+	}
+	if _, ok := idx.Files[`config/foo\bar.cfg`]; ok {
+		t.Error("expected the backslash-named file not to be indexed")
+	}
+	if err := idx.Write(); err != nil {
+		t.Fatalf("Write() returned error: %v", err)
+	}
+	if _, err := LoadIndex(indexFilePath); err != nil {
+		t.Errorf("LoadIndex() of the refreshed index returned error: %v", err)
 	}
 }

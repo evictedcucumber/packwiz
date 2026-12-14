@@ -1,6 +1,8 @@
 package core
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -18,6 +20,7 @@ import (
 	"github.com/spf13/viper"
 	"github.com/vbauerster/mpb/v4"
 	"github.com/vbauerster/mpb/v4/decor"
+	"golang.org/x/term"
 )
 
 // Index is a representation of the index.toml file for referencing all the files in a pack.
@@ -59,10 +62,11 @@ func ParseIndex(data []byte) (Index, error) {
 	if len(rep.HashFormat) == 0 {
 		rep.HashFormat = "sha256"
 	}
-	return Index{
-		HashFormat: rep.HashFormat,
-		Files:      rep.Files.toMemoryRep(),
-	}, nil
+	files, err := rep.Files.toMemoryRep()
+	if err != nil {
+		return Index{}, err
+	}
+	return Index{HashFormat: rep.HashFormat, Files: files}, nil
 }
 
 // RemoveFile removes a file from the index, given a file path
@@ -119,9 +123,28 @@ func (in *Index) updateFile(path string) error {
 	return in.updateFileHashGiven(path, "sha256", hashString, hasMetaExtension(path))
 }
 
-// ResolveIndexPath turns a path from the index into a file path on disk
+// ResolveIndexPath turns a path from the index into a file path on disk. The paths of a loaded index are checked when it
+// is read; one that isn't local to the pack (one with ".." in it, say) is still resolved to somewhere inside the pack.
 func (in Index) ResolveIndexPath(p string) string {
-	return filepath.Join(in.packRoot, filepath.FromSlash(p))
+	return withinRoot(in.packRoot, p)
+}
+
+// ResolveIndexPathInPack is ResolveIndexPath for a file that is to be read: it follows symbolic links, and fails
+// (wrapping fs.ErrNotExist if the file isn't there) unless what it leads to is inside the pack, as the index can list a
+// path whose folder or file is a link to anything on the disk.
+func (in Index) ResolveIndexPathInPack(p string) (string, error) {
+	root, err := filepath.EvalSymlinks(in.ResolveIndexPath("."))
+	if err != nil {
+		return "", err
+	}
+	src, err := filepath.EvalSymlinks(in.ResolveIndexPath(p))
+	if err != nil {
+		return "", err
+	}
+	if !isInside(root, src) {
+		return "", errors.New("it is a symbolic link to a file outside the pack")
+	}
+	return src, nil
 }
 
 // RelIndexPath turns a file path on disk into a path from the index
@@ -177,7 +200,7 @@ var ignoreDefaults = []string{
 
 	// Exclude packwiz binaries, if the user puts them in their pack folder
 	"packwiz.exe",
-	"packwiz", // Note: also excludes packwiz/ as a directory - you can negate this pattern if you want a directory called packwiz
+	"/packwiz", // Note: also excludes a packwiz/ directory in the pack folder - you can negate this pattern if you want one
 
 	// Exclude the files that describe the pack (see DocFiles): they are exported with it, but not through the index
 	"README.md",
@@ -197,24 +220,37 @@ var ignoreDefaults = []string{
 	"lefthook.yml",
 }
 
-func readGitignore(path string) (*gitignore.GitIgnore, bool) {
+// readGitignore compiles the default ignore patterns and, if the pack has one, its IgnoreFile
+func readGitignore(path string) (*gitignore.GitIgnore, error) {
 	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return gitignore.CompileIgnoreLines(ignoreDefaults...), nil
+	}
 	if err != nil {
-		// TODO: check for read errors (and present them)
-		return gitignore.CompileIgnoreLines(ignoreDefaults...), false
+		return nil, fmt.Errorf("failed to read %s: %w", path, err)
 	}
 
-	s := strings.Split(string(data), "\n")
-	var lines []string
-	lines = append(lines, ignoreDefaults...)
-	lines = append(lines, s...)
-	return gitignore.CompileIgnoreLines(lines...), true
+	// (The library drops the carriage return that ends a line of a file with Windows line endings)
+	lines := append(slices.Clone(ignoreDefaults), strings.Split(string(data), "\n")...)
+	return gitignore.CompileIgnoreLines(lines...), nil
+}
+
+// isInside reports whether target is inside the folder root, both being on disk.
+func isInside(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // Refresh updates the hashes of all the files in the index, and adds new files to the index, showing its progress and
-// anything it has to say on stdout
+// anything it has to say on stdout. The bar is drawn only on a terminal: elsewhere its cursor codes are noise.
 func (in *Index) Refresh() error {
-	return in.refresh(mpb.New(), func(notice string) { fmt.Println(notice) })
+	var progressContainer *mpb.Progress
+	if term.IsTerminal(int(os.Stdout.Fd())) {
+		progressContainer = mpb.New()
+	} else {
+		progressContainer = mpb.New(mpb.WithOutput(io.Discard))
+	}
+	return in.refresh(progressContainer, func(notice string) { fmt.Println(notice) })
 }
 
 // RefreshQuietly is Refresh without the progress bar, returning its notices as plain text.
@@ -226,15 +262,33 @@ func (in *Index) RefreshQuietly() (notices []string, err error) {
 }
 
 // refresh is Refresh, showing its progress in progressContainer and giving notify what it has to say
-func (in *Index) refresh(progressContainer *mpb.Progress, notify func(notice string)) error {
+func (in *Index) refresh(progressContainer *mpb.Progress, notify func(notice string)) (err error) {
+	var progress *mpb.Bar
+	defer func() {
+		// Without this a failure leaves the container drawing a bar that never completes
+		if progress != nil {
+			progress.Abort(true)
+			progressContainer.Wait()
+		}
+	}()
+
 	pathPF, _ := filepath.Abs(viper.GetString("pack-file"))
 	pathIndex, _ := filepath.Abs(in.indexFile)
 
 	pathIgnore, _ := filepath.Abs(filepath.Join(in.packRoot, IgnoreFile))
-	ignore, ignoreExists := readGitignore(pathIgnore)
+	ignore, err := readGitignore(pathIgnore)
+	if err != nil {
+		return err
+	}
+
+	// Where the pack really is, for telling whether a symbolic link leads out of it
+	realRoot, err := filepath.EvalSymlinks(in.packRoot)
+	if err != nil {
+		return err
+	}
 
 	var fileList []string
-	err := filepath.WalkDir(in.packRoot, func(path string, info os.DirEntry, err error) error {
+	err = filepath.WalkDir(in.packRoot, func(path string, info os.DirEntry, err error) error {
 		if err != nil {
 			// TODO: Handle errors on individual files properly
 			return err
@@ -245,36 +299,52 @@ func (in *Index) refresh(progressContainer *mpb.Progress, notify func(notice str
 			return nil
 		}
 
+		// The patterns are relative to the pack's folder, so what is above it can't match one
+		rel, err := filepath.Rel(in.packRoot, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+
 		if info.IsDir() {
 			// Don't traverse ignored directories (consistent with Git handling of ignored dirs)
-			if ignore.MatchesPath(path) {
+			if ignore.MatchesPath(rel) {
 				return fs.SkipDir
 			}
 			// Don't add directories to the file list
 			return nil
 		}
 
-		// WalkDir doesn't follow symlinks, so a symlink pointing at a directory is
-		// reported as a non-directory entry here; resolve it so it isn't opened as a
-		// regular file (which fails with "is a directory") or added to the index.
-		if info.Type()&fs.ModeSymlink != 0 {
-			resolved, statErr := os.Stat(path)
-			if statErr != nil || resolved.IsDir() {
-				return nil
-			}
-		}
 		// Exit if the files are the same as the pack/index files
 		absPath, _ := filepath.Abs(path)
-		if absPath == pathPF || absPath == pathIndex {
+		if absPath == pathPF || absPath == pathIndex || absPath == pathIgnore {
 			return nil
 		}
-		if ignoreExists {
-			if absPath == pathIgnore {
+		if ignore.MatchesPath(rel) {
+			return nil
+		}
+
+		// LoadIndex refuses a path like this, so indexing it would make every later command fail
+		if !IsLocalSlashPath(rel) {
+			notify(ui.Warning.Sprintf("Notice: %s isn't a path the index can hold (a backslash in its name, say), so it isn't in the index", ui.Bold.Sprint(rel)))
+			return nil
+		}
+
+		// WalkDir doesn't follow symlinks, so a symlink pointing at a directory is reported as a non-directory entry here;
+		// it isn't opened as a regular file (which fails with "is a directory") or added to the index. One to a file is
+		// only indexed if the file is in the pack, as export reads what it leads to.
+		if info.Type()&fs.ModeSymlink != 0 {
+			resolved, err := filepath.EvalSymlinks(path)
+			if err != nil {
 				return nil
 			}
-		}
-		if ignore.MatchesPath(path) {
-			return nil
+			if stat, err := os.Stat(resolved); err != nil || stat.IsDir() {
+				return nil
+			}
+			if !isInside(realRoot, resolved) {
+				notify(ui.Warning.Sprintf("Notice: %s is a symbolic link to a file outside the pack, so it isn't in the index", ui.Bold.Sprint(rel)))
+				return nil
+			}
 		}
 
 		fileList = append(fileList, path)
@@ -291,7 +361,7 @@ func (in *Index) refresh(progressContainer *mpb.Progress, notify func(notice str
 		return err
 	}
 
-	progress := progressContainer.AddBar(int64(len(fileList)),
+	progress = progressContainer.AddBar(int64(len(fileList)),
 		mpb.PrependDecorators(
 			decor.Name("Refreshing index..."),
 			decor.Percentage(decor.WCSyncSpace),
@@ -314,7 +384,6 @@ func (in *Index) refresh(progressContainer *mpb.Progress, notify func(notice str
 		progress.Increment(time.Since(start))
 	}
 	progress.SetTotal(int64(len(fileList)), true) // If len = 0, we have to manually set complete to true
-	progressContainer.Wait()
 
 	for p, file := range in.Files {
 		if !file.markedFound() {
@@ -332,20 +401,14 @@ func (in Index) Write() error {
 		Files:      in.Files.toTomlRep(),
 	}
 
-	// TODO: calculate and provide hash while writing?
-	f, err := os.Create(in.indexFile)
-	if err != nil {
-		return err
-	}
-
-	enc := toml.NewEncoder(f)
+	var buf bytes.Buffer
+	enc := toml.NewEncoder(&buf)
 	enc.Indent = ""
-	err = enc.Encode(rep)
-	if err != nil {
-		_ = f.Close()
+	if err := enc.Encode(rep); err != nil {
 		return err
 	}
-	return f.Close()
+	// TODO: calculate and provide hash while writing?
+	return WriteFileAtomic(in.indexFile, buf.Bytes())
 }
 
 // RefreshFileWithHash updates a file in the index, given a file hash and whether it should be marked as metafile or not
@@ -374,25 +437,39 @@ func trimMetaExtension(fileName string) string {
 
 // FindMod finds a mod in the index and returns its path and whether it has been found. modName can be the mod's
 // slug (the name of its metadata file, without its extension, as this defaults to), that file name with its
-// extension, or a path to the metadata file itself - absolute, or relative to the working directory.
+// extension, or a path to the metadata file itself - absolute, or relative to the working directory. A slug that
+// more than one metadata file has (mods/x.pw.toml and resourcepacks/x.pw.toml) finds none: see FindMods.
 func (in Index) FindMod(modName string) (string, bool) {
+	paths := in.FindMods(modName)
+	if len(paths) != 1 {
+		return "", false
+	}
+	return paths[0], true
+}
+
+// FindMods is FindMod that returns every metadata file modName finds, sorted: one, unless modName is a slug that
+// several metadata files have. A path to a metadata file finds only that file.
+func (in Index) FindMods(modName string) []string {
 	modNameTrimmed := trimMetaExtension(modName)
 	wantAbs, absErr := filepath.Abs(modName)
+	var bySlug []string
 	for p, v := range in.Files {
-		if v.IsMetaFile() {
-			_, fileName := path.Split(p)
-			fileTrimmed := trimMetaExtension(fileName)
-			if fileTrimmed == modName || fileTrimmed == modNameTrimmed {
-				return in.ResolveIndexPath(p), true
-			}
-			if absErr == nil {
-				if candAbs, err := filepath.Abs(in.ResolveIndexPath(p)); err == nil && candAbs == wantAbs {
-					return in.ResolveIndexPath(p), true
-				}
+		if !v.IsMetaFile() {
+			continue
+		}
+		resolved := in.ResolveIndexPath(p)
+		if absErr == nil {
+			if candAbs, err := filepath.Abs(resolved); err == nil && candAbs == wantAbs {
+				return []string{resolved}
 			}
 		}
+		_, fileName := path.Split(p)
+		if fileTrimmed := trimMetaExtension(fileName); fileTrimmed == modName || fileTrimmed == modNameTrimmed {
+			bySlug = append(bySlug, resolved)
+		}
 	}
-	return "", false
+	slices.Sort(bySlug)
+	return bySlug
 }
 
 // ModMatch is a mod that some text fuzzily matches (see Index.SearchMods).
