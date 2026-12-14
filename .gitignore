@@ -19,7 +19,7 @@
 .vscode/
 
 # Nix build output
-result
+/result
 
 dist/
 
