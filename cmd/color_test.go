@@ -160,7 +160,7 @@ func TestPinReportsSuccessInGreenWithTheNameInBold(t *testing.T) {
 
 	out := cmdtest.CaptureStdout(t, func() { PinCmd.Run(PinCmd, []string{"alpha"}) })
 
-	if want := ui.Success.Sprintf("%s pinned successfully!", ui.Bold.Sprint("alpha")); !strings.Contains(out, want) {
+	if want := ui.Success.Sprintf("%s pinned successfully!", ui.Bold.Sprint("Alpha Mod")); !strings.Contains(out, want) {
 		t.Errorf("output missing %q:\n%q", want, out)
 	}
 	if want := ui.Muted.Sprint("Loading modpack..."); !strings.Contains(out, want) {

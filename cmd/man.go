@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -30,11 +31,10 @@ func writeManPages(root *cobra.Command, dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	date := time.Now()
+	date := time.Now().UTC()
 	if epoch := os.Getenv("SOURCE_DATE_EPOCH"); epoch != "" {
-		var secs int64
-		if _, err := fmt.Sscan(epoch, &secs); err == nil {
-			date = time.Unix(secs, 0)
+		if secs, err := strconv.ParseInt(epoch, 10, 64); err == nil {
+			date = time.Unix(secs, 0).UTC()
 		}
 	}
 	header := &doc.GenManHeader{Title: "PACKWIZ", Section: "1", Date: &date, Source: "packwiz", Manual: "packwiz Manual"}

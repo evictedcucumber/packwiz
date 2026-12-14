@@ -36,23 +36,23 @@ What is tracked is what the index says, so run "packwiz refresh" after adding or
 	Run: func(cmd *cobra.Command, args []string) {
 		pack, err := core.LoadPack()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 		index, err := pack.LoadIndex()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 		mods, err := index.LoadAllMods()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 
 		tree, err := index.ConfigFileTree(mods, pack)
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 
@@ -67,7 +67,7 @@ What is tracked is what the index says, so run "packwiz refresh" after adding or
 			case "missing":
 				showMissing = true
 			default:
-				ui.Error.Printf("Invalid --state %q, must be one of valid, invalid, missing\n", state)
+				ui.Error.For(os.Stderr).Printf("Invalid --state %q, must be one of valid, invalid, missing\n", state)
 				os.Exit(1)
 			}
 		}
@@ -133,8 +133,8 @@ that mod's config-files. A config file shared between several mods can be relate
 --loader is for the loader's own files, such as NeoForge's config/neoforge-common.toml, and --pack for what belongs to
 no mod or loader, such as options.txt: both are added to pack.toml's [config-files], under "pack" or the name of the loader.
 
-<config file/dir> is a path to a file or folder that exists in the pack, from the current directory or the pack's root;
-if the pack keeps its files in a mod's own folder (see Configured Defaults), it is written as if that folder didn't
+<config file/dir> is a path, from the current directory, to a file or folder that exists inside the pack's folder (a path
+outside it, or the pack's folder itself, is refused); if the pack keeps its files in a mod's own folder (see Configured Defaults), it is written as if that folder didn't
 exist, the same way every other config-files entry is.`,
 	Args: cobra.MinimumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
@@ -142,19 +142,19 @@ exist, the same way every other config-files entry is.`,
 		relatePack := viper.GetBool("config.relate.pack")
 		relateLoader := viper.GetBool("config.relate.loader")
 		if len(modRefs) == 0 && !relatePack && !relateLoader {
-			ui.Error.Println("--mod, --loader or --pack is required; specify who to relate the config file(s) to")
+			ui.Error.For(os.Stderr).Println("--mod, --loader or --pack is required; specify who to relate the config file(s) to")
 			os.Exit(1)
 		}
 
 		ui.Muted.Println("Loading modpack...")
 		pack, err := core.LoadPack()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 		index, err := pack.LoadIndex()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 
@@ -166,7 +166,7 @@ exist, the same way every other config-files entry is.`,
 		if relateLoader {
 			loaders := pack.GetLoaders()
 			if len(loaders) == 0 {
-				ui.Error.Println("This pack has no mod loader to relate the config file(s) to")
+				ui.Error.For(os.Stderr).Println("This pack has no mod loader to relate the config file(s) to")
 				os.Exit(1)
 			}
 			owners = append(owners, loaders...)
@@ -182,7 +182,7 @@ exist, the same way every other config-files entry is.`,
 			seenModPaths[modPath] = true
 			modData, err := core.LoadMod(modPath)
 			if err != nil {
-				ui.Error.Println(err)
+				ui.Error.For(os.Stderr).Println(err)
 				os.Exit(1)
 			}
 			relatedMods = append(relatedMods, &modData)
@@ -190,7 +190,7 @@ exist, the same way every other config-files entry is.`,
 
 		mods, err := index.LoadAllMods()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 
@@ -199,12 +199,12 @@ exist, the same way every other config-files entry is.`,
 		for _, arg := range args {
 			info, err := os.Stat(arg)
 			if err != nil {
-				ui.Error.Println(err)
+				ui.Error.For(os.Stderr).Println(err)
 				os.Exit(1)
 			}
 			rel, err := relateConfigPath(index, mods, arg, info.IsDir())
 			if err != nil {
-				ui.Error.Println(err)
+				ui.Error.For(os.Stderr).Println(err)
 				os.Exit(1)
 			}
 			if seenRels[rel] {
@@ -254,7 +254,7 @@ exist, the same way every other config-files entry is.`,
 			modsChanged = true
 
 			if err := index.SaveMod(mod); err != nil {
-				ui.Error.Println(err)
+				ui.Error.For(os.Stderr).Println(err)
 				os.Exit(1)
 			}
 
@@ -270,7 +270,7 @@ exist, the same way every other config-files entry is.`,
 			err = pack.Write()
 		}
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 	},
@@ -283,6 +283,9 @@ func relateConfigPath(index core.Index, mods []*core.Mod, path string, isDir boo
 	rel, err := index.RelIndexPath(path)
 	if err != nil {
 		return "", err
+	}
+	if !core.IsLocalSlashPath(strings.TrimSuffix(rel, "/")) {
+		return "", fmt.Errorf("%q is not inside the pack's folder, so it can't be a config file", ui.Printable(path))
 	}
 	return core.ConfigEntry(rel, isDir, core.ConfigDirOfMods(mods)), nil
 }

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/internal/ui"
 	"os"
@@ -20,7 +21,7 @@ func Execute() {
 	// Cobra only runs initConfig for a command that runs, and not to print help or to say a command isn't known, which
 	// have to know what the environment and the config file say about colour too
 	loadConfig()
-	applyColorIfSet()
+	applyColorQuietly()
 
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
@@ -59,43 +60,57 @@ func initConfig() {
 
 	// The config file can set the color option too, so it is applied once that is read
 	if err := applyColor(); err != nil {
-		ui.Error.Println(err)
+		ui.Error.For(os.Stderr).Println(err)
 		os.Exit(1)
 	}
+	// On stderr, so that what a command prints for other programs to read is only that
 	if configFile != "" {
-		ui.Muted.Println("Using config file:", configFile)
+		ui.Muted.For(os.Stderr).Println("Using config file:", configFile)
 	}
 }
 
-// loadConfig reads in config file and ENV variables if set, and returns the config file that was found, if there is one.
+var (
+	configLoaded bool
+	configFile   string
+)
+
+// loadConfig reads in config file and ENV variables, once, and returns the config file that was found, if there is one.
+// Not knowing where the config file would be (no home directory) means having none, so --help still works; a file that
+// can't be read is said on stderr and then ignored.
 func loadConfig() string {
-	dir, err := core.GetPackwizLocalStore()
-	if err != nil {
-		ui.Error.Println(err)
-		os.Exit(1)
+	if configLoaded {
+		return configFile
 	}
-	viper.AddConfigPath(dir)
-	viper.SetConfigName(".packwiz")
+	configLoaded = true
 
 	// Read in environment variables that match
 	viper.SetEnvPrefix("packwiz")
 	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	viper.AutomaticEnv()
 
-	// If a config file is found, read it in.
-	if err := viper.ReadInConfig(); err != nil {
+	dir, err := core.GetPackwizLocalStore()
+	if err != nil {
 		return ""
 	}
-	return viper.ConfigFileUsed()
+	viper.AddConfigPath(dir)
+	viper.SetConfigName(".packwiz")
+
+	if err := viper.ReadInConfig(); err != nil {
+		var notFound viper.ConfigFileNotFoundError
+		if !errors.As(err, &notFound) {
+			ui.Warning.For(os.Stderr).Printf("Ignoring the config file: %s\n", ui.Printable(err.Error()))
+		}
+		return ""
+	}
+	configFile = viper.ConfigFileUsed()
+	return configFile
 }
 
-// applyColorIfSet sets when output is coloured if the environment or the config file says, without saying
-// anything if what they say is no mode: initConfig does that for a command that runs. It is for what is printed without
-// one (help, and errors in what a command was given).
-func applyColorIfSet() {
-	if viper.IsSet("color") {
-		_ = applyColor()
-	}
+// applyColorQuietly sets when output is coloured if the environment or the config file says, without saying anything if
+// what they say is no mode: initConfig does that for a command that runs. It is for what is printed without one (help,
+// and errors in what a command was given).
+func applyColorQuietly() {
+	_ = applyColor()
 }
 
 // applyColor sets when output is coloured, as the color option says.

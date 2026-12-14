@@ -22,7 +22,7 @@ out of the index, and refresh says how many the index had. .packwizignore can't 
 		ui.Muted.Println("Loading modpack...")
 		pack, err := core.LoadPack()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 		build, err := cmd.Flags().GetBool("build")
@@ -33,27 +33,27 @@ out of the index, and refresh says how many the index had. .packwizignore can't 
 		}
 		index, err := pack.LoadIndex()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 		err = index.Refresh()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 		err = index.Write()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 		err = pack.UpdateIndexHash()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 		err = pack.Write()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 		ui.Success.Println("Index refreshed!")
