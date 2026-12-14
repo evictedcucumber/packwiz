@@ -165,7 +165,7 @@ func TestResolveModFailsForAModThatCantBeRead(t *testing.T) {
 func TestPinAModByAPartOfItsNameSaysWhichItTook(t *testing.T) {
 	setUpListFixture(t)
 	out := cmdtest.CaptureStdout(t, func() { PinCmd.Run(PinCmd, []string{"gamm"}) })
-	for _, want := range []string{"gamm isn't the name of a mod, so using Gamma Mod (gamma), which it matches", "gamm pinned successfully!"} {
+	for _, want := range []string{"gamm isn't the name of a mod, so using Gamma Mod (gamma), which it matches", "Gamma Mod pinned successfully!"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output = %q, want %q", out, want)
 		}
@@ -186,7 +186,7 @@ func TestPinAModByAPartOfItsNameSaysWhichItTook(t *testing.T) {
 func TestPinAModByItsSlugSaysNothingAboutAMatch(t *testing.T) {
 	setUpListFixture(t)
 	out := cmdtest.CaptureStdout(t, func() { PinCmd.Run(PinCmd, []string{"alpha"}) })
-	if out != "Loading modpack...\nalpha pinned successfully!\n" {
+	if out != "Loading modpack...\nAlpha Mod pinned successfully!\n" {
 		t.Errorf("output = %q, want only that it was loaded and pinned, with nothing about a match", out)
 	}
 }
@@ -232,5 +232,42 @@ func TestPinWithAnAmbiguousNameFailsWithoutChangingAnything(t *testing.T) {
 	}
 	if strings.Contains(string(out), "pinned successfully") {
 		t.Errorf("output says something was pinned:\n%s", out)
+	}
+}
+
+func TestResolveModListsTheModsThatShareASlug(t *testing.T) {
+	setUpModRefFixture(t, map[string]string{"x": "X"})
+	if err := os.MkdirAll("resourcepacks", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("resourcepacks/x.pw.toml", []byte("name = \"X Pack\"\nfilename = \"x.zip\"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("index.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, "\n[[files]]\nfile = \"resourcepacks/x.pw.toml\"\nhash = \"irrelevant\"\nmetafile = true\n"...)
+	if err := os.WriteFile("index.toml", data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	pack, err := core.LoadPack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := pack.LoadIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 10; i++ {
+		_, _, err := resolveMod(index, "x")
+		if err == nil || !strings.Contains(err.Error(), "mods/x.pw.toml, resourcepacks/x.pw.toml") {
+			t.Fatalf("resolveMod(x) = %v, want an error that lists both metadata files", err)
+		}
+	}
+	// A path is always one of them
+	if path, _, err := resolveMod(index, "resourcepacks/x.pw.toml"); err != nil || !strings.HasSuffix(path, "resourcepacks/x.pw.toml") {
+		t.Errorf("resolveMod(resourcepacks/x.pw.toml) = %q, %v", path, err)
 	}
 }

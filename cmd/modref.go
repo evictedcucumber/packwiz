@@ -18,13 +18,23 @@ which, and if several do none is, and they are listed. A path that isn't there i
 // maxCandidates is how many mods an error lists when what was typed matches several, before saying how many more
 const maxCandidates = 5
 
-// resolveMod finds the mod a command was given: an exact slug, .pw.toml file name or path (Index.FindMod) is always
-// that mod, else the reference is searched for fuzzily. Exactly one match is returned as matched, for the caller to say
+// resolveMod finds the mod a command was given: an exact slug, .pw.toml file name or path (Index.FindMods) is always
+// that mod (an error listing them, if a slug is several mods'), else the reference is searched for fuzzily. Exactly one match is returned as matched, for the caller to say
 // which was meant; several is an error listing them. A reference with a folder in it is a path and is never searched
 // for.
 func resolveMod(index core.Index, ref string) (path string, matched *core.ModMatch, err error) {
-	if path, ok := index.FindMod(ref); ok {
-		return path, nil, nil
+	switch paths := index.FindMods(ref); len(paths) {
+	case 0:
+	case 1:
+		return paths[0], nil, nil
+	default:
+		// The same slug in two folders (mods/x.pw.toml and resourcepacks/x.pw.toml) is no more one mod than the other
+		for i, p := range paths {
+			if rel, err := index.RelIndexPath(p); err == nil {
+				paths[i] = rel
+			}
+		}
+		return "", nil, fmt.Errorf("%q is the slug of several mods, and it isn't clear which is meant: %s; specify a path to its .pw.toml file", ref, strings.Join(paths, ", "))
 	}
 	notFound := fmt.Errorf("Can't find %q; please ensure you have run packwiz refresh and specify its slug, its .pw.toml file name, or a path to that file", ref)
 	if strings.TrimSpace(ref) == "" || strings.ContainsAny(ref, `/\`) {
@@ -59,7 +69,7 @@ func resolveMod(index core.Index, ref string) (path string, matched *core.ModMat
 func findMod(index core.Index, ref string) string {
 	path, matched, err := resolveMod(index, ref)
 	if err != nil {
-		ui.Error.Println(err)
+		ui.Error.For(os.Stderr).Println(err)
 		os.Exit(1)
 	}
 	if matched != nil {
