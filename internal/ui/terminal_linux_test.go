@@ -3,43 +3,16 @@
 package ui
 
 import (
-	"fmt"
 	"os"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"github.com/evictedcucumber/packwiz/internal/ptytest"
 )
-
-// openTerminal opens a pseudo-terminal, and returns its terminal end (the one a program would print to). The test is
-// skipped where there isn't one to be had, as in some sandboxes.
-func openTerminal(t *testing.T) *os.File {
-	t.Helper()
-	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
-	if err != nil {
-		t.Skipf("no pseudo-terminal available: %v", err)
-	}
-	t.Cleanup(func() { _ = master.Close() })
-
-	fd := int(master.Fd())
-	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
-		t.Skipf("can't unlock the pseudo-terminal: %v", err)
-	}
-	n, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
-	if err != nil {
-		t.Skipf("can't find the pseudo-terminal: %v", err)
-	}
-	slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|unix.O_NOCTTY, 0)
-	if err != nil {
-		t.Skipf("can't open the pseudo-terminal: %v", err)
-	}
-	t.Cleanup(func() { _ = slave.Close() })
-	return slave
-}
 
 // stdoutIsTerminal makes os.Stdout a terminal for the duration of the test.
 func stdoutIsTerminal(t *testing.T) {
 	t.Helper()
-	slave := openTerminal(t)
+	slave := ptytest.Open(t)
 	old := os.Stdout
 	os.Stdout = slave
 	t.Cleanup(func() { os.Stdout = old })
@@ -102,7 +75,7 @@ func TestAutoDecidesForEachStreamOnItsOwn(t *testing.T) {
 	setMode(t, Auto)
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "xterm-256color")
-	terminal := openTerminal(t)
+	terminal := ptytest.Open(t)
 	_, pipe, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("failed to create pipe: %v", err)

@@ -1,6 +1,7 @@
 //go:build linux
 
-package cmdtest
+// Package ptytest opens pseudo-terminals for tests; it is a leaf so that both ui and cmdtest tests can share it.
+package ptytest
 
 import (
 	"fmt"
@@ -10,9 +11,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// OpenTerminal opens a pseudo-terminal, and returns its terminal end: the one that a program would print to, which
+// Open opens a pseudo-terminal, and returns its terminal end: the one that a program would print to, which
 // is a terminal to it. The test is skipped where there isn't one to be had, as in some sandboxes.
-func OpenTerminal(t *testing.T) *os.File {
+func Open(t *testing.T) *os.File {
 	t.Helper()
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
