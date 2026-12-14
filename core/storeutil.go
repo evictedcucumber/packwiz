@@ -9,8 +9,7 @@ import (
 )
 
 func GetPackwizLocalStore() (string, error) {
-	if //goland:noinspection GoBoolExpressions
-	runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" {
 		// Honour $XDG_DATA_HOME on Linux
 		dataHome := os.Getenv("XDG_DATA_HOME")
 		if dataHome != "" {
@@ -46,8 +45,7 @@ func GetPackwizInstallBinFile() (string, error) {
 		return "", err
 	}
 	var exeName string
-	if //goland:noinspection GoBoolExpressions
-	runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" {
 		exeName = "packwiz.exe"
 	} else {
 		exeName = "packwiz"
