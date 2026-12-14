@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"reflect"
 	"regexp"
 	"testing"
 
@@ -15,39 +16,26 @@ import (
 	"github.com/spf13/viper"
 )
 
-// Chdir creates a fresh temp directory and changes the test's working
-// directory into it, restoring the original working directory on cleanup.
-// (go.mod targeted go1.23 when this was written, which predates
-// testing.T.Chdir, so this is done manually.)
+// Chdir creates a fresh temp directory and changes the test's working directory into it, restoring the original on
+// cleanup.
 func Chdir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	old, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("failed to get working directory: %v", err)
-	}
-	if err := os.Chdir(dir); err != nil {
-		t.Fatalf("failed to chdir into %s: %v", dir, err)
-	}
-	t.Cleanup(func() {
-		if err := os.Chdir(old); err != nil {
-			t.Fatalf("failed to restore working directory: %v", err)
-		}
-	})
+	t.Chdir(dir)
 	return dir
 }
 
-// CaptureStdout redirects os.Stdout for the duration of fn and returns
-// everything written to it. Output is drained concurrently so fn can't
-// deadlock by writing more than the pipe's buffer size.
-func CaptureStdout(t *testing.T, fn func()) string {
+// capture redirects *stream (os.Stdout or os.Stderr) to a pipe while fn runs and returns what was written to it. The
+// stream is restored even if fn panics or calls t.Fatal, and output is drained concurrently so fn can't deadlock by
+// filling the pipe.
+func capture(t *testing.T, stream **os.File, fn func()) string {
 	t.Helper()
-	old := os.Stdout
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("failed to create pipe: %v", err)
 	}
-	os.Stdout = w
+	old := *stream
+	*stream = w
 
 	outC := make(chan string, 1)
 	go func() {
@@ -56,36 +44,26 @@ func CaptureStdout(t *testing.T, fn func()) string {
 		outC <- buf.String()
 	}()
 
-	fn()
-
-	_ = w.Close()
-	os.Stdout = old
+	func() {
+		defer func() {
+			*stream = old
+			_ = w.Close()
+		}()
+		fn()
+	}()
 	return <-outC
 }
 
-// CaptureStderr redirects os.Stderr for the duration of fn and returns everything written to it, as CaptureStdout does
-// for os.Stdout.
+// CaptureStdout redirects os.Stdout for the duration of fn and returns everything written to it.
+func CaptureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	return capture(t, &os.Stdout, fn)
+}
+
+// CaptureStderr is CaptureStdout for os.Stderr.
 func CaptureStderr(t *testing.T, fn func()) string {
 	t.Helper()
-	old := os.Stderr
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("failed to create pipe: %v", err)
-	}
-	os.Stderr = w
-
-	outC := make(chan string, 1)
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, r)
-		outC <- buf.String()
-	}()
-
-	fn()
-
-	_ = w.Close()
-	os.Stderr = old
-	return <-outC
+	return capture(t, &os.Stderr, fn)
 }
 
 // SetColor sets when output is coloured for the duration of the test, restoring the previous mode on cleanup. Captured
@@ -155,29 +133,37 @@ func SetStdin(t *testing.T, input string) {
 // commands rely on).
 func WritePackFile(t *testing.T, pack core.Pack) {
 	t.Helper()
-	old := viper.GetString("pack-file")
-	viper.Set("pack-file", "pack.toml")
-	t.Cleanup(func() { viper.Set("pack-file", old) })
+	SetViper(t, "pack-file", "pack.toml")
 
 	if err := pack.Write(); err != nil {
 		t.Fatalf("failed to write pack.toml fixture: %v", err)
 	}
 }
 
-// SetViper sets a viper key for the duration of the test, restoring its
-// previous string value on cleanup. Use SetViperBool for boolean flags.
-func SetViper(t *testing.T, key string, value string) {
-	t.Helper()
-	old := viper.GetString(key)
-	viper.Set(key, value)
-	t.Cleanup(func() { viper.Set(key, old) })
+// restoreViper puts a key back after a test set it. viper has no Unset, but an override of nil is skipped when a key
+// is looked up, so clearing the override lets any default, config value, flag or environment variable show through
+// again; and if the key then reads differently from before, it had been overridden already (a test inside another's
+// SetViper), so that value is set back.
+func restoreViper(key string, old any) {
+	viper.Set(key, nil)
+	if !reflect.DeepEqual(viper.Get(key), old) {
+		viper.Set(key, old)
+	}
 }
 
-// SetViperBool sets a boolean viper key for the duration of the test,
-// restoring its previous value on cleanup.
+// SetViper sets a viper key for the duration of the test, restoring its previous state on cleanup. Use SetViperBool
+// for boolean flags.
+func SetViper(t *testing.T, key string, value string) {
+	t.Helper()
+	old := viper.Get(key)
+	viper.Set(key, value)
+	t.Cleanup(func() { restoreViper(key, old) })
+}
+
+// SetViperBool sets a boolean viper key for the duration of the test, restoring its previous state on cleanup.
 func SetViperBool(t *testing.T, key string, value bool) {
 	t.Helper()
-	old := viper.GetBool(key)
+	old := viper.Get(key)
 	viper.Set(key, value)
-	t.Cleanup(func() { viper.Set(key, old) })
+	t.Cleanup(func() { restoreViper(key, old) })
 }
