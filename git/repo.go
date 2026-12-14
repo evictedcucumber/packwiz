@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/evictedcucumber/packwiz/changelog"
@@ -22,11 +23,16 @@ type repo struct {
 type gitError struct {
 	args   []string
 	stderr string
+	stdout string
 	err    error
 }
 
 func (e *gitError) Error() string {
+	// Some failures, such as a commit that a hook rejected, are explained on stdout
 	msg := strings.TrimSpace(e.stderr)
+	if msg == "" {
+		msg = strings.TrimSpace(e.stdout)
+	}
 	if msg == "" {
 		msg = e.err.Error()
 	}
@@ -43,7 +49,8 @@ func openRepo(dir string) (repo, error) {
 	}
 	r := repo{dir}
 	// Git exits the same way for all of these, so what it says is all that tells them apart, and that is translated
-	if _, err := r.runWith([]string{"LC_ALL=C"}, "", "rev-parse", "--is-inside-work-tree"); err != nil {
+	out, err := r.runWith([]string{"LC_ALL=C"}, "", "rev-parse", "--is-inside-work-tree")
+	if err != nil {
 		var gitErr *gitError
 		if !errors.As(err, &gitErr) || !strings.Contains(gitErr.stderr, "not a git repository") {
 			return repo{}, err
@@ -53,6 +60,10 @@ func openRepo(dir string) (repo, error) {
 			dir = abs
 		}
 		return repo{}, changelog.NoRepository(fmt.Sprintf("%s isn't inside a git repository; run \"git init\" first", dir))
+	}
+	// Inside a bare repository or the .git folder, the command succeeds and says "false"
+	if strings.TrimSpace(string(out)) != "true" {
+		return repo{}, changelog.NoRepository(fmt.Sprintf("%s isn't inside a git working tree", dir))
 	}
 	return r, nil
 }
@@ -66,9 +77,7 @@ func (r repo) run(stdin string, args ...string) ([]byte, error) {
 func (r repo) runWith(env []string, stdin string, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = r.dir
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd.Env = gitEnv(env)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -76,9 +85,26 @@ func (r repo) runWith(env []string, stdin string, args ...string) ([]byte, error
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return out, &gitError{args, stderr.String(), err}
+		return out, &gitError{args, stderr.String(), string(out), err}
 	}
 	return out, nil
+}
+
+// inheritedGitVars are variables that would point git somewhere other than the pack's directory, which is where
+// packwiz always runs it.
+var inheritedGitVars = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"}
+
+// gitEnv is the environment for git: the process's, without what would point git elsewhere, and with paths taken
+// literally, so a file named like pathspec magic (":(top)*") or a glob is that file and nothing wider.
+func gitEnv(extra []string) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.ContainsFunc(inheritedGitVars, func(v string) bool { return strings.EqualFold(v, name) }) {
+			env = append(env, kv)
+		}
+	}
+	return append(append(env, "GIT_LITERAL_PATHSPECS=1"), extra...)
 }
 
 // head is the hash of the current commit.
@@ -96,7 +122,7 @@ func (r repo) log(since string) ([]changelog.Commit, error) {
 	if strings.HasPrefix(since, "-") {
 		return nil, fmt.Errorf("%q isn't a commit", since)
 	}
-	args := []string{"log", "--reverse", "--no-merges", "--format=%s%x1f%b%x1e"}
+	args := []string{"log", "--no-show-signature", "--reverse", "--no-merges", "--format=%s%x1f%b%x1e"}
 	if since != "" {
 		args = append(args, since+"..HEAD")
 	}
@@ -120,7 +146,7 @@ func (r repo) log(since string) ([]changelog.Commit, error) {
 // lastChangedIn is the hash of the last commit to change a file, given relative to the pack root, or "" if there
 // hasn't been one.
 func (r repo) lastChangedIn(file string) (string, error) {
-	out, err := r.run("", "log", "-1", "--format=%H", "--", file)
+	out, err := r.run("", "log", "--no-show-signature", "-1", "--format=%H", "--", file)
 	if err != nil {
 		return "", err
 	}
@@ -206,7 +232,8 @@ func (r repo) dirtyPaths() ([]string, error) {
 }
 
 // commitPaths commits the given files, given relative to the pack root, as they are on disk, and nothing else, even
-// if something else was staged. A file that has been deleted is committed as deleted.
+// if something else was staged: what was staged for those paths is replaced by the working-tree version, and
+// whatever was staged for other paths stays staged and out of the commit. A file that has been deleted is committed as deleted.
 func (r repo) commitPaths(message string, paths ...string) error {
 	if err := r.commit(message, paths...); err != nil {
 		// Don't leave what was staged for a commit that didn't happen for someone else's commit to pick up
