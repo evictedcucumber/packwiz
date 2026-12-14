@@ -26,7 +26,8 @@ type Query struct {
 func Parse(text string) Query {
 	var q Query
 	for _, term := range strings.Fields(strings.ToLower(text)) {
-		q.terms = append(q.terms, []rune(term))
+		// The matcher normalises the text itself but not the pattern
+		q.terms = append(q.terms, algo.NormalizeRunes([]rune(term)))
 	}
 	return q
 }

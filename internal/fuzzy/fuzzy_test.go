@@ -143,3 +143,13 @@ func TestMatchScoresABetterMatchHigher(t *testing.T) {
 		t.Errorf("scores are %d and %d, want a match at the start of a word to be higher", better.Score, worse.Score)
 	}
 }
+
+func TestQueryWithAccentsMatchesUnaccentedText(t *testing.T) {
+	for _, query := range []string{"café", "CAFÉ", "cafe"} {
+		for _, text := range []string{"Cafe", "Café"} {
+			if _, ok := Parse(query).Match(text); !ok {
+				t.Errorf("%q didn't match %q", query, text)
+			}
+		}
+	}
+}
