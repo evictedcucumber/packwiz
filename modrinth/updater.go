@@ -7,7 +7,7 @@ import (
 
 	"github.com/evictedcucumber/packwiz/core"
 	modrinthApi "github.com/evictedcucumber/packwiz/modrinth/api"
-	"github.com/mitchellh/mapstructure"
+	"github.com/go-viper/mapstructure/v2"
 )
 
 type mrUpdateData struct {
