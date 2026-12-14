@@ -160,6 +160,11 @@ var (
 	// What would make a line of text a numbered list item, or a heading or a bullet (a quote's > is in markdownSpecials)
 	markdownNumbered = regexp.MustCompile(`^(\d+)([.)])`)
 	markdownBlock    = regexp.MustCompile(`^[#+-]`)
+	// What a renderer turns into a link by itself (GitHub's extended autolinks): a scheme or "www." in front of a
+	// host, and an email address; escaping the character after the prefix, or the @, stops it
+	markdownAutolinkScheme = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*):(//)`)
+	markdownAutolinkWWW    = regexp.MustCompile(`(?i)\b(www)\.`)
+	markdownAutolinkEmail  = regexp.MustCompile(`@`)
 )
 
 // escapeMarkdown makes text that is on a line of its own (a name, a description) show as it is written rather than as
@@ -175,6 +180,9 @@ func escapeMarkdown(text string) string {
 func escapeInline(text string) string {
 	text = strings.Join(strings.Fields(text), " ")
 	text = markdownSpecials.ReplaceAllString(text, `\$0`)
+	text = markdownAutolinkScheme.ReplaceAllString(text, `$1\:$2`)
+	text = markdownAutolinkWWW.ReplaceAllString(text, `$1\.`)
+	text = markdownAutolinkEmail.ReplaceAllString(text, `\@`)
 	return markdownReference.ReplaceAllString(text, `\&$1`)
 }
 
@@ -211,12 +219,23 @@ func RenderModList(pack core.Pack, index core.Index, mods []*core.Mod) (string, 
 // SaveModList writes the markdown list of the mods to the file that "packwiz list --save" writes to when it isn't told
 // where, in the pack's folder, and returns where that is. It says nothing: it is for what has the terminal to itself.
 func SaveModList(pack core.Pack, index core.Index, mods []*core.Mod) (string, error) {
+	dest := filepath.Join(filepath.Dir(viper.GetString("pack-file")), core.ModListFile)
+	return dest, saveMarkdownList(dest, pack, index, mods)
+}
+
+// saveMarkdownList makes the markdown list of the mods and writes it to dest, making the server's folder first if that is
+// where the list goes (it is often the first thing in it; a folder --output names is not made)
+func saveMarkdownList(dest string, pack core.Pack, index core.Index, mods []*core.Mod) error {
 	text, err := RenderModList(pack, index, mods)
 	if err != nil {
-		return "", err
+		return err
 	}
-	dest := filepath.Join(filepath.Dir(viper.GetString("pack-file")), core.ModListFile)
-	return dest, os.WriteFile(dest, []byte(text), 0o644)
+	if dest == serverModListPath() {
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return err
+		}
+	}
+	return core.WriteFileAtomic(dest, []byte(text))
 }
 
 // ServerModList is the mods of the pack that run on the server, as "packwiz list --side server" lists them, in a new slice.
@@ -230,35 +249,21 @@ func ServerModList(mods []*core.Mod) []*core.Mod {
 // "packwiz list --save --side server" writes to when it isn't told where (core.ServerModListFile), making its folder if
 // it has to, and returns where that is. It says nothing, as SaveModList doesn't.
 func SaveServerModList(pack core.Pack, index core.Index, mods []*core.Mod) (string, error) {
-	text, err := RenderModList(pack, index, ServerModList(mods))
-	if err != nil {
-		return "", err
-	}
 	dest := serverModListPath()
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return "", err
-	}
-	return dest, os.WriteFile(dest, []byte(text), 0o644)
+	return dest, saveMarkdownList(dest, pack, index, ServerModList(mods))
 }
 
 // writeMarkdownList makes the markdown list of the mods and writes it to dest, or to stdout if that is "-"
 func writeMarkdownList(dest string, pack core.Pack, index core.Index, mods []*core.Mod) error {
-	text, err := RenderModList(pack, index, mods)
-	if err != nil {
-		return err
-	}
-
 	if dest == "-" {
+		text, err := RenderModList(pack, index, mods)
+		if err != nil {
+			return err
+		}
 		fmt.Print(text)
 		return nil
 	}
-	// The server's folder is made for its list, which is often the first thing in it; a folder --output names is not
-	if dest == serverModListPath() {
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			return err
-		}
-	}
-	if err := os.WriteFile(dest, []byte(text), 0o644); err != nil {
+	if err := saveMarkdownList(dest, pack, index, mods); err != nil {
 		return err
 	}
 	ui.Success.Printf("Wrote %s\n", dest)

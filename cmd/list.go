@@ -1,9 +1,10 @@
 package cmd
 
 import (
+	"cmp"
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/evictedcucumber/packwiz/core"
@@ -25,26 +26,26 @@ With --side server the list is the server's, and is written to ` + core.ServerMo
 
 		pack, err := core.LoadPack()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 
 		index, err := pack.LoadIndex()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 
 		mods, err := index.LoadAllMods()
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 
 		if viper.IsSet("list.only") {
 			only := viper.GetString("list.only")
 			if only != OnlyMain && only != OnlyDependencies {
-				ui.Error.Printf("Invalid --only %q, must be one of main, dependencies\n", only)
+				ui.Error.For(os.Stderr).Printf("Invalid --only %q, must be one of main, dependencies\n", only)
 				os.Exit(1)
 			}
 			mods = FilterByKind(mods, only)
@@ -53,7 +54,7 @@ With --side server the list is the server's, and is written to ` + core.ServerMo
 		if viper.IsSet("list.side") {
 			side := viper.GetString("list.side")
 			if side != core.UniversalSide && side != core.ServerSide && side != core.ClientSide {
-				ui.Error.Printf("Invalid side %q, must be one of client, server, or both (default)\n", side)
+				ui.Error.For(os.Stderr).Printf("Invalid side %q, must be one of client, server or both\n", side)
 				os.Exit(1)
 			}
 			mods = FilterBySide(mods, side)
@@ -63,7 +64,7 @@ With --side server the list is the server's, and is written to ` + core.ServerMo
 
 		if viper.GetBool("list.save") || viper.IsSet("list.output") {
 			if err := writeMarkdownList(markdownListPath(), pack, index, mods); err != nil {
-				ui.Error.Println(err)
+				ui.Error.For(os.Stderr).Println(err)
 				os.Exit(1)
 			}
 			return
@@ -120,10 +121,14 @@ func FilterBySide(mods []*core.Mod, side string) []*core.Mod {
 	return mods[:i]
 }
 
-// SortMods puts mods in alphabetical order of their names, ignoring case, which is the order they are listed in.
+// SortMods puts mods in alphabetical order of their names, ignoring case and then by file, which is the order they are listed in.
 func SortMods(mods []*core.Mod) {
-	sort.Slice(mods, func(i, j int) bool {
-		return strings.ToLower(mods[i].Name) < strings.ToLower(mods[j].Name)
+	slices.SortStableFunc(mods, func(a, b *core.Mod) int {
+		return cmp.Or(
+			strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)),
+			strings.Compare(a.Name, b.Name),
+			strings.Compare(a.GetFilePath(), b.GetFilePath()),
+		)
 	})
 }
 
@@ -132,7 +137,7 @@ func init() {
 
 	listCmd.Flags().BoolP("version", "v", false, "Print each mod's file name after its name")
 	_ = viper.BindPFlag("list.version", listCmd.Flags().Lookup("version"))
-	listCmd.Flags().StringP("side", "s", "", "Filter mods by side (e.g., client or server)")
+	listCmd.Flags().StringP("side", "s", "", "Only the mods that run on this side: client or server (mods that run on both sides are always listed); \"both\" lists every mod")
 	_ = viper.BindPFlag("list.side", listCmd.Flags().Lookup("side"))
 	listCmd.Flags().String("only", "", "Filter mods by kind: \"main\" or \"dependencies\"")
 	_ = viper.BindPFlag("list.only", listCmd.Flags().Lookup("only"))
