@@ -67,13 +67,13 @@ func (b *searchBox) paste(msg tea.PasteMsg) bool {
 	return b.typing && b.input.handle(msg)
 }
 
-// line is how the search is shown on the status line.
-func (b *searchBox) line() string {
+// line is how the search is shown on the status line, which is width columns wide.
+func (b *searchBox) line(width int) string {
 	switch {
 	case b.typing:
-		return ui.Bold.Sprint("/") + " " + b.input.String() + ui.Muted.Sprint("█")
+		return ui.Bold.Sprint("/") + " " + b.input.fit(width-3) + ui.Muted.Sprint("█")
 	case !b.input.empty():
-		return ui.Bold.Sprint("/") + " " + b.input.String() + ui.Muted.Sprint("  (esc clears)")
+		return ui.Bold.Sprint("/") + " " + b.input.fit(width-17) + ui.Muted.Sprint("  (esc clears)")
 	}
 	return ""
 }

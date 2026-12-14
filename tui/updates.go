@@ -6,6 +6,7 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/evictedcucumber/packwiz/cmd"
 	"github.com/evictedcucumber/packwiz/internal/ui"
 )
@@ -90,7 +91,7 @@ func (s *updatesScreen) rebuild() {
 			rows = append(rows, updatesRow{text: line, kind: kind})
 		}
 	}
-	section("Pinned, with an update that isn't offered", statusInfo, prefixAll(s.found.pinned, "", " is pinned"))
+	section("Pinned, with an update that isn't offered", statusInfo, suffixAll(s.found.pinned, " is pinned"))
 	failed := make([]string, len(s.found.failures))
 	for i, f := range s.found.failures {
 		failed[i] = f.name + ": " + f.err
@@ -102,10 +103,10 @@ func (s *updatesScreen) rebuild() {
 	s.scroll.clamp(len(rows), s.bodyHeight())
 }
 
-func prefixAll(items []string, prefix, suffix string) []string {
+func suffixAll(items []string, suffix string) []string {
 	out := make([]string, len(items))
 	for i, item := range items {
-		out[i] = prefix + item + suffix
+		out[i] = item + suffix
 	}
 	return out
 }
@@ -298,7 +299,7 @@ func (s *updatesScreen) bodyLines() []string {
 	from, to := s.scroll.visible(len(s.rows), s.bodyHeight())
 	nameWidth := 0
 	for _, o := range s.found.offers {
-		nameWidth = max(nameWidth, len([]rune(o.name)))
+		nameWidth = max(nameWidth, ansi.StringWidth(tidy(o.name)))
 	}
 	nameWidth = min(nameWidth, max(s.width/3, 12))
 

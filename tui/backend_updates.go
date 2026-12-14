@@ -61,7 +61,7 @@ type updatesBackend interface {
 }
 
 func (packBackend) findUpdates(progress func(string)) (updatesFound, error) {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return updatesFound{}, err
 	}
@@ -79,7 +79,7 @@ func (packBackend) findUpdates(progress func(string)) (updatesFound, error) {
 }
 
 func (packBackend) checkUpdate(path string) (updatesFound, error) {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return updatesFound{}, err
 	}
@@ -117,7 +117,7 @@ func searchUpdates(pack core.Pack, mods []*core.Mod, progress func(string)) upda
 }
 
 func (packBackend) applyUpdates(offers []updateOffer) (updateOutcome, error) {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return updateOutcome{}, err
 	}

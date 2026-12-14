@@ -42,8 +42,8 @@ In a folder that has no pack it opens on a screen that makes one, as "packwiz in
 Everything it changes it changes as the commands do, so what it writes is what they write, and it asks before it changes
 anything that isn't undone by pressing a key again. Each screen lists its keys at the bottom, and ? lists all of them. Keys
 like j and k move as the arrow keys do, / searches (fuzzily, as fzf does: "sdm" finds Sodium) and esc leaves a search or a box.
-What asks the network (Modrinth, Mojang) does so when you ask it to, and shows that it is working; q waits for what is
-changing the pack to finish, and ctrl+c quits at once.
+What asks the network (Modrinth, Mojang) does so when you ask it to, and shows that it is working; q refuses to quit (and says so)
+while something is changing the pack, and ctrl+c quits at once.
 
 The config screen, as an example of what a screen has:
 

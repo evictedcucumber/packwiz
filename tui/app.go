@@ -141,6 +141,8 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case key.Matches(msg, keyHelp):
 				a.help = true
 				return a, nil
+			case len(a.screens) == 1:
+				// There is nowhere else to go, so tab and the numbers are the screen's own
 			case key.Matches(msg, keyNext):
 				return a, a.goTo(a.index() + 1)
 			case key.Matches(msg, keyPrev):
@@ -155,7 +157,9 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		return a.toScreen(msg)
 	case packCreatedMsg:
-		return a.openPack()
+		return a, a.openPack()
+	case packOpenedMsg:
+		return a.showPack(msg)
 	}
 
 	// What a job comes back with is for the screen that started it, which isn't necessarily the one that is shown
@@ -171,17 +175,32 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return a, tea.Batch(cmds...)
 }
 
-// openPack replaces the screens that made a pack with the ones that work on it.
-func (a *app) openPack() (tea.Model, tea.Cmd) {
+// packOpenedMsg is the pack that was made having been read, to open the rest of the interface on.
+type packOpenedMsg struct {
+	pack    string
+	screens []screen
+	err     error
+}
+
+// openPack reads the pack that was made, with the pack to itself as reading it is work on the pack like any other.
+func (a *app) openPack() tea.Cmd {
 	if a.opened == nil {
-		return a, nil
+		return nil
 	}
-	pack, screens, err := a.opened()
-	if err != nil {
-		return a.toScreen(openFailedMsg{err})
+	opened := a.opened
+	return exclusive(func() tea.Msg {
+		pack, screens, err := opened()
+		return packOpenedMsg{pack, screens, err}
+	})
+}
+
+// showPack replaces the screens that made a pack with the ones that work on it.
+func (a *app) showPack(msg packOpenedMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		return a.toScreen(openFailedMsg{msg.err})
 	}
-	a.pack, a.screens, a.screen, a.help = pack, screens, screens[0], false
-	for _, s := range screens {
+	a.pack, a.screens, a.screen, a.help = msg.pack, msg.screens, msg.screens[0], false
+	for _, s := range a.screens {
 		s.setSize(a.width, a.height-chrome)
 	}
 	return a, a.screen.activate()
@@ -257,14 +276,20 @@ func (a *app) footer() string {
 	if a.help {
 		return clip(hints([]key.Binding{keyBack}, a.width), a.width)
 	}
-	closing := []key.Binding{keyScreens, keyHelp, keyQuit}
+	closing := []key.Binding{keyHelp, keyQuit}
+	if len(a.screens) > 1 {
+		closing = append([]key.Binding{keyScreens}, closing...)
+	}
 	if a.screen.modal() {
-		// Quit isn't a key while a box is open, nor is going to another screen, so they aren't offered
-		closing = []key.Binding{keyHelp}
+		// Help, quit and going to another screen aren't keys while a box is open or text is typed, so they aren't offered
+		closing = nil
 	}
 	closingText := hints(closing, a.width)
 	room := a.width - ansi.StringWidth(closingText) - 2
 	front := hints(a.screen.keys(), room)
+	if closingText == "" {
+		return clip(hints(a.screen.keys(), a.width), a.width)
+	}
 	if front == "" {
 		return clip(closingText, a.width)
 	}
@@ -276,7 +301,7 @@ func (a *app) helpView() string {
 	height := a.height - chrome
 	lines := []string{ui.Bold.Sprint(a.screen.title() + " keys"), ""}
 	bindings := append([]key.Binding{}, a.screen.keys()...)
-	if !a.screen.modal() {
+	if !a.screen.modal() && len(a.screens) > 1 {
 		bindings = append(bindings, keyNext, keyPrev, keyJump)
 	}
 	for _, b := range append(bindings, keyHelp, keyQuit) {

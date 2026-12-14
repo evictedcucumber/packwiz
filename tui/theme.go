@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"unicode"
 
 	"charm.land/bubbles/v2/key"
 	"github.com/charmbracelet/x/ansi"
@@ -30,16 +31,18 @@ type status struct {
 	kind statusKind
 }
 
+// render styles the text as one line, however many lines it was written on: an error can be, and the screen counts lines.
 func (st status) render() string {
+	text := ui.Printable(st.text)
 	switch st.kind {
 	case statusInfo:
-		return ui.Info.Sprint(st.text)
+		return ui.Info.Sprint(text)
 	case statusSuccess:
-		return ui.Success.Sprint(st.text)
+		return ui.Success.Sprint(text)
 	case statusWarning:
-		return ui.Warning.Sprint(st.text)
+		return ui.Warning.Sprint(text)
 	case statusError:
-		return ui.Error.Sprint(st.text)
+		return ui.Error.Sprint(text)
 	}
 	return ""
 }
@@ -47,15 +50,67 @@ func (st status) render() string {
 func infoStatus(text string) status    { return status{text, statusInfo} }
 func successStatus(text string) status { return status{text, statusSuccess} }
 func warningStatus(text string) status { return status{text, statusWarning} }
-func errorStatus(err error) status     { return status{err.Error(), statusError} }
+func errorStatus(err error) status     { return status{ui.Printable(err.Error()), statusError} }
+
+// tidy is s made safe to draw as one line, which what comes from outside (a mod's name, a path, an error) may not be: it
+// keeps the styling the TUI itself puts on text (SGR sequences) and takes out every other escape sequence and control
+// character, which could clear the screen or move the cursor, and the bidi controls, which could make it read as
+// something else, and turns a line break or tab into a space. Text that is plain to begin with is returned as it is.
+func tidy(s string) string {
+	if !strings.ContainsFunc(s, unsafeRune) {
+		return s
+	}
+	var b strings.Builder
+	state := byte(0)
+	for len(s) > 0 {
+		seq, _, n, newState := ansi.DecodeSequence(s, state, nil)
+		state = newState
+		s = s[n:]
+		switch {
+		case isSGR(seq):
+			b.WriteString(seq)
+		case seq == "\n" || seq == "\r" || seq == "\t":
+			b.WriteByte(' ')
+		case strings.ContainsFunc(seq, unsafeRune):
+		default:
+			b.WriteString(seq)
+		}
+	}
+	return b.String()
+}
+
+func unsafeRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
+}
+
+// isSGR is whether seq only sets the style of text, as "\x1b[1;31m" does. A private CSI that also ends in "m", such as
+// "\x1b[>4;2m", changes how the terminal behaves instead.
+func isSGR(seq string) bool {
+	params, ok := strings.CutPrefix(seq, "\x1b[")
+	if !ok {
+		return false
+	}
+	params, ok = strings.CutSuffix(params, "m")
+	return ok && !strings.ContainsFunc(params, func(r rune) bool { return !strings.ContainsRune("0123456789;:", r) })
+}
 
 // clip cuts s to width columns, ending it with an ellipsis if anything was cut off. It measures what is shown, so s can
-// be styled: what is left of it keeps its style.
+// be styled: what is left of it keeps its style. It is what every line drawn goes through, so it is where text that came
+// from outside is made safe to draw (see tidy).
 func clip(s string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	return ansi.Truncate(s, width, "…")
+	return ansi.Truncate(tidy(s), width, "…")
+}
+
+// tail is the end of s if all of it is wider than width, with an ellipsis where it was cut, so that the end of text being
+// typed, and the cursor after it, stay in sight.
+func tail(s string, width int) string {
+	if w := ansi.StringWidth(s); w > width && width > 0 {
+		return "…" + ansi.TruncateLeft(s, w-width+1, "")
+	}
+	return s
 }
 
 // padRight adds spaces to s until it is width columns wide, leaving it as it is if it is already.
@@ -180,7 +235,7 @@ func wrap(text string, width int, indent string) []string {
 	}
 	// The first line may use the full width and the others have width less their indent, so wrap
 	// to that and indent what follows
-	first, rest := splitFirst(ansi.Wrap(text, width, ""))
+	first, rest := splitFirst(text, ansi.Wrap(text, width, ""))
 	if rest == "" {
 		return []string{first}
 	}
@@ -191,9 +246,13 @@ func wrap(text string, width int, indent string) []string {
 	return out
 }
 
-// splitFirst cuts the first line off text, which has line breaks in it, and returns it and what is after it, joined as
-// a single line of text again so that it can be wrapped to a different width.
-func splitFirst(text string) (first, rest string) {
-	first, rest, _ = strings.Cut(text, "\n")
-	return first, strings.ReplaceAll(rest, "\n", " ")
+// splitFirst cuts the first line of wrapped (text with line breaks put in) off text and returns it and what is after it,
+// which is taken from text itself so that a word that was broken in two isn't rejoined with a space. Styled text, whose
+// wrapped form isn't a prefix of it, has its line breaks turned into spaces instead.
+func splitFirst(text, wrapped string) (first, rest string) {
+	first, after, _ := strings.Cut(wrapped, "\n")
+	if after != "" && strings.HasPrefix(text, first) {
+		return first, strings.TrimLeft(text[len(first):], " \n")
+	}
+	return first, strings.ReplaceAll(after, "\n", " ")
 }

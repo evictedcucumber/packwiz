@@ -14,6 +14,9 @@ type input struct {
 
 func (in *input) String() string { return string(in.text) }
 
+// fit is the text cut to width columns from the start, so that its end is shown (see tail).
+func (in *input) fit(width int) string { return tail(in.String(), width) }
+
 func (in *input) empty() bool { return len(in.text) == 0 }
 
 func (in *input) clear() { in.text = nil }

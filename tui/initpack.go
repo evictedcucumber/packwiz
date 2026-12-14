@@ -9,6 +9,7 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/evictedcucumber/packwiz/cmd"
 	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/internal/ui"
@@ -205,6 +206,10 @@ func (s *initScreen) startCreate() (screen, tea.Cmd) {
 		s.focus = fieldName
 		return s, nil
 	}
+	if s.versions == nil && s.versionsErr == nil {
+		s.status = warningStatus("Still looking up the versions of Minecraft, try again in a moment")
+		return s, nil
+	}
 	pack := cmd.NewPack{
 		Name: name, Author: strings.TrimSpace(s.author.String()), Version: strings.TrimSpace(s.version.String()),
 		MCVersion: strings.TrimSpace(s.minecraft.String()), Loader: s.loaderName(), LoaderVersion: strings.TrimSpace(s.loaderVersion.String()),
@@ -261,9 +266,11 @@ func (s *initScreen) hint() string {
 }
 
 func (s *initScreen) bodyLines() []string {
+	valueWidth := s.width - 2 - 16 - 2
 	lines := []string{ui.Muted.Sprint("No pack.toml is here, so this sets one up. You can change all of it later, in pack.toml."), ""}
 	row := func(field int, label, value, suffix string) {
 		cursor := "  "
+		value = tail(value, valueWidth-ansi.StringWidth(suffix)-1)
 		if s.focus == field {
 			cursor = ui.Info.Sprint("> ")
 			if in := s.input(field); in != nil {

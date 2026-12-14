@@ -62,14 +62,19 @@ func (w *worker) start(text string, work func(progress func(string)) tea.Msg) te
 	events := make(chan tea.Msg, 16)
 	go func() {
 		result := func() tea.Msg {
-			backendLock.Lock()
-			defer backendLock.Unlock()
-			return work(func(text string) {
+			say := func(text string) {
 				select {
 				case events <- jobProgress{job: job, text: text, next: listen(events)}:
 				default:
 				}
-			})
+			}
+			if !backendLock.TryLock() {
+				say("Waiting for the other work on the pack to finish…")
+				backendLock.Lock()
+				say(text)
+			}
+			defer backendLock.Unlock()
+			return work(say)
 		}()
 		events <- jobResult{job, result}
 	}()

@@ -54,9 +54,6 @@ func (s *depsScreen) activate() tea.Cmd {
 }
 
 func (s *depsScreen) keys() []key.Binding {
-	if s.overlay != nil {
-		return s.overlay.keys()
-	}
 	return depsKeys
 }
 
@@ -87,7 +84,9 @@ func (s *depsScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 		s.report = msg.report
 		s.doc.set(dependencyReport(msg.report))
-		s.status = s.loadedStatus()
+		if st := s.loadedStatus(); st.text != "" {
+			s.status = st
+		}
 	case depsSavedMsg:
 		switch {
 		case msg.err != nil:
@@ -97,8 +96,9 @@ func (s *depsScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 		default:
 			s.status = successStatus("Saved the dependencies to the pack")
 		}
-		if s.report != nil {
-			s.doc.set(dependencyReport(s.report))
+		if msg.err == nil {
+			// What is saved is no longer unsaved, which only reading the pack again says, as the report is as it was looked up
+			return s, s.startLoad(false)
 		}
 	case tea.KeyPressMsg:
 		return s.updateKey(msg)
@@ -152,15 +152,15 @@ func dependencyReport(r *modrinth.DependencyReport) func(width int) []string {
 		for _, g := range r.Groups {
 			out = append(out, ui.Bold.Sprint(g.Mod)+":")
 			for _, d := range g.Dependencies {
-				status := ui.Success.Sprint("in the pack")
+				presence := ui.Success.Sprint("in the pack")
 				if !d.InPack {
 					missing := ui.Warning
 					if d.Kind == "required" {
 						missing = ui.Error
 					}
-					status = missing.Sprint("missing")
+					presence = missing.Sprint("missing")
 				}
-				out = append(out, wrap("  "+styleKind(d.Kind)+" "+d.Name+" ("+status+")", width, "      ")...)
+				out = append(out, wrap("  "+styleKind(d.Kind)+" "+d.Name+" ("+presence+")", width, "      ")...)
 			}
 			out = append(out, "")
 		}

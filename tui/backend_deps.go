@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/modrinth"
 )
 
@@ -16,7 +15,7 @@ type depsBackend interface {
 }
 
 func (packBackend) loadDependencies(refresh bool) (*modrinth.DependencyReport, error) {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +27,9 @@ func (packBackend) loadDependencies(refresh bool) (*modrinth.DependencyReport, e
 }
 
 func (packBackend) saveDependencies(report *modrinth.DependencyReport) ([]string, error) {
-	failures, err := report.Save()
+	// Save resets what it saved, and the screen draws the report meanwhile; it reloads afterwards
+	saving := *report
+	failures, err := saving.Save()
 	texts := make([]string, len(failures))
 	for i, f := range failures {
 		texts[i] = f.Error()

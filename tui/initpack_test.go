@@ -336,3 +336,13 @@ func TestAppIgnoresAPackBeingMadeWhenItHasNoWayToOpenOne(t *testing.T) {
 		t.Errorf("the app went to %s, want it to stay on %s", a.screen.title(), before)
 	}
 }
+
+func TestInitSaysItIsStillLoadingWhileTheVersionsAreLookedUp(t *testing.T) {
+	f := newFakeInit()
+	s := newInitScreen(f)
+	s.setSize(100, 24)
+	press(t, s, "ctrl+s")
+	if got := statusOf(s); got != "Still looking up the versions of Minecraft, try again in a moment" || len(f.created) != 0 {
+		t.Errorf("the status line is %q and %d packs were made, want it to say the lookup is pending and none made", got, len(f.created))
+	}
+}

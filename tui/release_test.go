@@ -171,8 +171,10 @@ func TestReleaseAsksBeforeReleasingAndThenCommitsAndTags(t *testing.T) {
 	if got := statusOf(s); got != "Released 1.1.0, committed and tagged v1.1.0" {
 		t.Errorf("the status line is %q, want it to say what was done", got)
 	}
-	if len(f.loads) != 2 {
-		t.Errorf("the release was worked out %d times, want again afterwards, for what has changed since", len(f.loads))
+	// Once to show it, once more just before releasing to be sure it is what was asked about, and once afterwards for what has
+	// changed since
+	if len(f.loads) != 3 {
+		t.Errorf("the release was worked out %d times, want 3", len(f.loads))
 	}
 }
 
@@ -479,7 +481,7 @@ func TestReleaseWorksOutTheReleaseOfAPackThatIsNotInARepository(t *testing.T) {
 		t.Errorf("the status line is %q, want it to say there is no repository to commit to", got)
 	}
 	press(t, s, "r", "y")
-	if got := statusOf(s); got != "Released 1.2.0" {
+	if got := statusOf(s); !strings.HasPrefix(got, "Released 1.2.0") {
 		t.Errorf("the status line is %q, want the release made, without a tag", got)
 	}
 	if _, err := os.Stat("changelog.toml"); err != nil {

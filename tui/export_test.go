@@ -5,6 +5,7 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -272,11 +273,18 @@ func exportFixture(t *testing.T) {
 	viper.Set("cache.directory", t.TempDir())
 	t.Cleanup(func() { viper.Set("cache.directory", old) })
 
-	content := "bytes of gamma"
-	sum := sha512.Sum512([]byte(content))
-	url := "https://cdn.modrinth.com/data/gamma/versions/v1/gamma.jar"
-	httpmock.RegisterResponder("GET", url, httpmock.NewStringResponder(200, content))
-	writeFile(t, "mods/gamma.pw.toml", "name = \"Gamma Mod\"\nfilename = \"gamma.jar\"\nside = \"both\"\nconfig-files = []\n\n[download]\nurl = \""+url+"\"\nhash-format = \"sha512\"\nhash = \""+hex.EncodeToString(sum[:])+"\"\n")
+	// Every mod must be downloadable, as any download that fails fails the export
+	for _, slug := range []string{"alpha", "beta", "gamma"} {
+		content := "bytes of " + slug
+		sum := sha512.Sum512([]byte(content))
+		url := "https://cdn.modrinth.com/data/" + slug + "/versions/v1/" + slug + ".jar"
+		httpmock.RegisterResponder("GET", url, httpmock.NewStringResponder(200, content))
+		extra := ""
+		if slug == "alpha" {
+			extra = `config-files = ["config/alpha.json", "config/alpha/", "config/gone.json"]`
+		}
+		writeFile(t, "mods/"+slug+".pw.toml", "name = \""+strings.ToUpper(slug[:1])+slug[1:]+" Mod\"\nfilename = \""+slug+".jar\"\nside = \"both\"\n"+extra+"\n\n[download]\nurl = \""+url+"\"\nhash-format = \"sha512\"\nhash = \""+hex.EncodeToString(sum[:])+"\"\n")
+	}
 	if _, err := (packBackend{}).refresh(); err != nil {
 		t.Fatalf("refresh() returned error: %v", err)
 	}
@@ -312,4 +320,39 @@ func TestExportWritesAPackThatHasTheMods(t *testing.T) {
 	}
 	// Exporting refreshes the index, which it writes: it is as a refresh leaves it
 	assertIndexIsConsistent(t)
+}
+
+func TestExportForgetsATypedNameWhenTheModeChanges(t *testing.T) {
+	s := exportOn(t, newFakeExport())
+	press(t, s, "o")
+	typeText(t, s, "mine.mrpack")
+	press(t, s, "enter")
+	if got := s.file(); got != "mine.mrpack" {
+		t.Fatalf("the file is %q, want the one that was typed", got)
+	}
+	press(t, s, "s")
+	if got := s.file(); got != "Test Pack-1.2.0-server.zip" {
+		t.Errorf("the file is %q after switching to the server pack, want its default name", got)
+	}
+}
+
+func TestExportScrollsToTheEndOfAReportUnderBisectInstructions(t *testing.T) {
+	f := newFakeExport()
+	f.result.Promotions = nil
+	f.result.Notices = nil
+	for i := range 30 {
+		f.result.Files = append(f.result.Files, modrinth.ExportFile{Name: fmt.Sprintf("Mod %d", i), Path: fmt.Sprintf("mods/m%02d.jar", i), Client: "required", Server: "required"})
+	}
+	s := exportOn(t, f)
+	s.setSize(100, 20)
+	press(t, s, "b", "enter")
+	s.view() // lays the report out, as drawing it does before any key
+	press(t, s, "G")
+	out := s.view()
+	if got := len(lines(out)); got != 20 {
+		t.Fatalf("the view has %d lines, want 20", got)
+	}
+	if !strings.Contains(out, "mods/m29.jar") {
+		t.Errorf("the end of the report can't be scrolled to under the instructions:\n%s", out)
+	}
 }

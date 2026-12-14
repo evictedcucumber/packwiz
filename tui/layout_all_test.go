@@ -27,6 +27,9 @@ func newFullApp(t *testing.T, width, height int) *app {
 	for i := range 6 {
 		writeMod(t, fmt.Sprintf("extra-%02d", i), fmt.Sprintf("Extra mod number %02d", i), "", stubTable+dependencyTable("needed-"+longText, "required"))
 	}
+	// Names that would break the screen if they were drawn as they are: a line break, a tab, and sequences that clear the
+	// screen or set the title
+	writeMod(t, "evil", `Evil\nline\u001b[2J\u001b]0;pwned\u0007 mod\twith\rbreaks`, "", "") // as TOML writes them
 	// Mods that come from Modrinth, that record what they need
 	for i := range 4 {
 		writeMod(t, fmt.Sprintf("long-dep-%d", i), fmt.Sprintf("A mod from Modrinth number %d with a name too long for a narrow terminal", i), "",
@@ -42,6 +45,8 @@ func newFullApp(t *testing.T, width, height int) *app {
 	add.results.Found[0].Title = "Sodium with a title too long for the column it is in, to be cut"
 	add.results.Found[0].Description = longText
 	add.plan.Notices = []string{longText, longText}
+	add.results.Found[0].Description = "a description\non two lines\x1b[H\x1b[2J"
+	add.plan.Notices = append(add.plan.Notices, "a notice\nwith a line break")
 	add.plan.Project = "A project with a name that goes on and on and on, well past the edge"
 
 	export := newFakeExport()

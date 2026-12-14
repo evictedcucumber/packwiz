@@ -40,6 +40,7 @@ var addReleaseTypes = []string{"", core.ReleaseTypeRelease, core.ReleaseTypeBeta
 
 type addSearchedMsg struct {
 	query   string
+	kind    int
 	results *modrinth.SearchResults
 	err     error
 }
@@ -51,7 +52,9 @@ type addPlannedMsg struct {
 
 type addDoneMsg struct {
 	result *modrinth.AddResult
-	err    error
+	// slug is the slug of the project that was added, which says which of the results it is
+	slug string
+	err  error
 }
 
 type addScreen struct {
@@ -129,6 +132,10 @@ func (s *addScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 	}
 	switch msg := msg.(type) {
 	case addSearchedMsg:
+		if msg.kind != s.kind {
+			// The kind was changed while it searched, so what it found isn't for the kind that is shown
+			return s, nil
+		}
 		if msg.err != nil {
 			s.status = errorStatus(msg.err)
 			return s, nil
@@ -248,7 +255,7 @@ func (s *addScreen) enter() (screen, tea.Cmd) {
 		return s, nil
 	case text == "":
 		return s.startPlanOfResult()
-	case strings.HasPrefix(text, "http://") || strings.HasPrefix(text, "https://"):
+	case isURL(text):
 		return s.startPlan(text)
 	case s.results != nil && s.searched == text && len(s.results.Found) > 0:
 		return s.startPlanOfResult()
@@ -256,11 +263,18 @@ func (s *addScreen) enter() (screen, tea.Cmd) {
 	return s.startSearch(text)
 }
 
+// isURL is whether text is the address of a page, whose scheme may be in any case.
+func isURL(text string) bool {
+	lower := strings.ToLower(text)
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
 func (s *addScreen) startSearch(text string) (screen, tea.Cmd) {
-	backend, kind := s.backend, addKinds[s.kind]
+	backend, kindIndex := s.backend, s.kind
+	kind := addKinds[kindIndex]
 	return s, s.start("Searching for "+kind.name+"…", func(func(string)) tea.Msg {
 		results, err := backend.search(text, kind.kind)
-		return addSearchedMsg{text, results, err}
+		return addSearchedMsg{text, kindIndex, results, err}
 	})
 }
 
@@ -376,7 +390,7 @@ func (s *addScreen) updateOverlay(msg tea.Msg) (screen, tea.Cmd) {
 	backend := s.backend
 	return s, s.start("Adding "+plan.Project+"…", func(func(string)) tea.Msg {
 		result, err := backend.applyAdd(plan, !without)
-		return addDoneMsg{result, err}
+		return addDoneMsg{result, plan.Slug, err}
 	})
 }
 
@@ -402,7 +416,7 @@ func (s *addScreen) done(msg addDoneMsg) (screen, tea.Cmd) {
 	// What is found is marked as being in the pack, which it now is
 	if s.results != nil {
 		for i := range s.results.Found {
-			if s.results.Found[i].Title == r.Project {
+			if strings.EqualFold(s.results.Found[i].Slug, msg.slug) {
 				s.results.Found[i].InPack = true
 			}
 		}
@@ -430,7 +444,7 @@ func (s *addScreen) hint() string {
 }
 
 func (s *addScreen) bodyLines() []string {
-	prompt := ui.Bold.Sprint("Search ") + s.query.String()
+	prompt := ui.Bold.Sprint("Search ") + s.query.fit(s.width-8)
 	if s.typing {
 		prompt += ui.Muted.Sprint("█")
 	} else if s.query.empty() {

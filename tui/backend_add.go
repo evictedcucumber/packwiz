@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/modrinth"
 )
 
@@ -19,7 +18,7 @@ type addBackend interface {
 }
 
 func (packBackend) search(query, kind string) (*modrinth.SearchResults, error) {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return nil, err
 	}
@@ -31,7 +30,7 @@ func (packBackend) search(query, kind string) (*modrinth.SearchResults, error) {
 }
 
 func (packBackend) planAdd(ref, releaseType string) (*modrinth.AddPlan, error) {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return nil, err
 	}

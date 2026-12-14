@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -45,13 +46,12 @@ func (packBackend) loaderVersion(loader, mcVersion, chosen string) (string, erro
 	if err != nil {
 		return "", fmt.Errorf("couldn't look up the versions of %s: %w", core.LoaderName(loader), err)
 	}
-	if chosen == "" {
-		return versions.Latest, nil
-	}
-	if !slices.Contains(versions.Versions, cmd.LoaderVersion(core.ModLoaders[loader], mcVersion, chosen)) {
+	// As packwiz init records it, which isn't always as it is chosen (see cmd.LoaderVersion)
+	recorded := cmd.LoaderVersion(core.ModLoaders[loader], mcVersion, cmp.Or(chosen, versions.Latest))
+	if chosen != "" && !slices.Contains(versions.Versions, recorded) {
 		return "", fmt.Errorf("%q isn't a version of %s for Minecraft %s", chosen, core.LoaderName(loader), mcVersion)
 	}
-	return chosen, nil
+	return recorded, nil
 }
 
 func (packBackend) createPack(pack cmd.NewPack) error {

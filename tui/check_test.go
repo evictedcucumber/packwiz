@@ -163,7 +163,7 @@ func TestCheckSaysWhenThereIsNothingToFix(t *testing.T) {
 		t.Error("the status line is empty, want it to say what was found")
 	}
 	press(t, s, "f")
-	if got := statusOf(s); got != "Nothing to fix" && got != "Nothing that was found can be fixed automatically" {
+	if got := statusOf(s); got != "Nothing that was found can be fixed automatically" {
 		t.Errorf("the status line is %q, want it to say there is nothing to fix", got)
 	}
 }

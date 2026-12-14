@@ -454,6 +454,9 @@ func (s *modsScreen) checked(msg modsCheckedMsg) (screen, tea.Cmd) {
 		s.status = warningStatus("Nothing can update " + msg.name)
 	case len(msg.found.offers) == 0:
 		s.status = successStatus(msg.name + " is up to date")
+	case s.overlay != nil:
+		// A box was opened meanwhile, which isn't to be replaced under the reader
+		s.status = infoStatus(msg.name + " has an update: close the box and check again to be asked about it")
 	default:
 		offer := msg.found.offers[0]
 		lines := []string{cmd.StyleUpdate(offer.change)}
@@ -580,7 +583,7 @@ func (s *modsScreen) summary() string {
 // detailLine is the status line when nothing has been done: the search if there is one, else where the mod under the
 // cursor is.
 func (s *modsScreen) detailLine() string {
-	if line := s.search.line(); line != "" {
+	if line := s.search.line(s.width); line != "" {
 		return line
 	}
 	if row, ok := s.current(); ok {
@@ -610,7 +613,7 @@ func (s *modsScreen) emptyMessage() []string {
 	case !s.search.input.empty():
 		return messageBody(fmt.Sprintf("No mod matches %q.", s.search.input.String()), "esc clears the search.")
 	case len(s.data.rows) == 0:
-		return messageBody("The pack has no mods yet.", "Press 3 to add one.")
+		return messageBody("The pack has no mods yet.", "Go to the Add screen to add one.")
 	}
 	return messageBody("No mod is shown with these filters.", "Press s and m to change them.")
 }

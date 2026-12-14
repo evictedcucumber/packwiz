@@ -22,7 +22,10 @@ type checkDoneMsg struct {
 	err   error
 }
 
+// fixesPlannedMsg is what can be fixed, with the check that it was worked out from: the pack is checked again to plan, so
+// that what is asked about is what is wrong now, not what was wrong when the screen last looked.
 type fixesPlannedMsg struct {
+	check *modrinth.Check
 	fixes *modrinth.Fixes
 	err   error
 }
@@ -101,14 +104,13 @@ func (s *checkScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 	case fixesAppliedMsg:
 		switch {
 		case msg.err != nil && msg.changed == 0:
-			s.status = errorStatus(msg.err)
-			return s, nil
+			s.fixed = status{"Nothing was changed: " + msg.err.Error(), statusError}
 		case msg.err != nil:
 			s.fixed = warningStatus(fmt.Sprintf("Changed %s, but not everything: %v", count(msg.changed, "file", "files"), msg.err))
 		default:
 			s.fixed = successStatus(fmt.Sprintf("Changed %s", count(msg.changed, "file", "files")))
 		}
-		// Checking again is what says whether what was fixed was
+		// Checking again is what says whether what was fixed was, and a failed fix may have been made in part
 		return s, s.startCheck()
 	case tea.KeyPressMsg:
 		if s.overlay != nil {
@@ -128,7 +130,7 @@ func (s *checkScreen) checkStatus() status {
 	var st status
 	switch {
 	case c.Errors > 0:
-		st = errorStatus(fmt.Errorf("Found %s and %s in %s", count(c.Errors, "error", "errors"), count(c.Warnings, "warning", "warnings"), count(c.Mods, "mod", "mods")))
+		st = status{fmt.Sprintf("Found %s and %s in %s", count(c.Errors, "error", "errors"), count(c.Warnings, "warning", "warnings"), count(c.Mods, "mod", "mods")), statusError}
 	case c.Warnings > 0:
 		st = warningStatus(fmt.Sprintf("No errors, but %s", count(c.Warnings, "warning", "warnings")))
 	case c.Mods == 0:
@@ -140,8 +142,8 @@ func (s *checkScreen) checkStatus() status {
 	}
 	if s.fixed.text != "" {
 		st.text = s.fixed.text + ". " + st.text
-		if s.fixed.kind == statusWarning && st.kind == statusSuccess {
-			st.kind = statusWarning
+		if s.fixed.kind >= statusWarning {
+			st.kind = max(st.kind, s.fixed.kind)
 		}
 	}
 	return st
@@ -171,14 +173,18 @@ func (s *checkScreen) startPlan() (screen, tea.Cmd) {
 		s.status = warningStatus("The pack hasn't been checked yet")
 		return s, nil
 	}
-	backend, check := s.backend, s.check
-	return s, s.start("Working out what can be fixed…", func(func(string)) tea.Msg {
-		fixes, err := backend.planFixes(check)
-		return fixesPlannedMsg{fixes, err}
+	backend := s.backend
+	return s, s.start("Checking the pack to work out what can be fixed…", func(func(string)) tea.Msg {
+		check, fixes, err := backend.planFixes()
+		return fixesPlannedMsg{check, fixes, err}
 	})
 }
 
 func (s *checkScreen) planned(msg fixesPlannedMsg) (screen, tea.Cmd) {
+	if msg.err == nil {
+		s.check = msg.check
+		s.doc.set(checkReport(msg.check))
+	}
 	switch {
 	case msg.err != nil:
 		s.status = errorStatus(msg.err)
@@ -293,10 +299,10 @@ func (s *checkScreen) summary() string {
 	c := s.check
 	left += ui.Muted.Sprintf(" · %s", count(c.Mods, "mod", "mods"))
 	if c.Errors > 0 {
-		left += "  " + ui.Error.Sprintf("%s", count(c.Errors, "error", "errors"))
+		left += "  " + ui.Error.Sprint(count(c.Errors, "error", "errors"))
 	}
 	if c.Warnings > 0 {
-		left += "  " + ui.Warning.Sprintf("%s", count(c.Warnings, "warning", "warnings"))
+		left += "  " + ui.Warning.Sprint(count(c.Warnings, "warning", "warnings"))
 	}
 	if c.Errors == 0 && c.Warnings == 0 {
 		left += "  " + ui.Success.Sprint("valid")

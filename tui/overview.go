@@ -50,6 +50,7 @@ type overviewScreen struct {
 	data    overviewData
 	loaded  bool
 	guide   []guideEntry
+	doc     report
 }
 
 func newOverviewScreen(backend overviewBackend) *overviewScreen {
@@ -82,6 +83,10 @@ func (s *overviewScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 			return s, nil
 		}
 		s.data, s.loaded = msg.data, true
+		s.doc.set(func(int) []string { return s.bodyLines() })
+		if len(msg.data.notices) > 0 {
+			s.status = warningStatus(strings.Join(msg.data.notices, " "))
+		}
 	case overviewRefreshedMsg:
 		switch {
 		case msg.err != nil:
@@ -93,6 +98,9 @@ func (s *overviewScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 		return s, s.activate()
 	case tea.KeyPressMsg:
+		if s.doc.handleKey(msg, s.bodyHeight()) {
+			return s, nil
+		}
 		s.status = status{}
 		if key.Matches(msg, keyRefresh) && !s.running() {
 			backend := s.backend
@@ -106,7 +114,11 @@ func (s *overviewScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 }
 
 func (s *overviewScreen) view() string {
-	return s.render(ui.Bold.Sprint("Overview"), s.bodyLines(), "")
+	if !s.loaded {
+		return s.render(ui.Bold.Sprint("Overview"), s.bodyLines(), "")
+	}
+	return s.render(spread(ui.Bold.Sprint("Overview"), ui.Muted.Sprint(s.doc.position(s.bodyHeight())), s.width),
+		s.doc.window(s.width, s.bodyHeight()), "")
 }
 
 func (s *overviewScreen) bodyLines() []string {

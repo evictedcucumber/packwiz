@@ -387,7 +387,7 @@ func TestModsSaysWhenAnUpdateFails(t *testing.T) {
 	s := modsOn(t, packBackend{})
 	press(t, s, "j", "j", "u", "y")
 
-	if got := statusOf(s); got != "nothing was updated: disk full" {
+	if got := statusOf(s); !strings.HasPrefix(got, "nothing was updated:") || !strings.HasSuffix(got, "disk full") {
 		t.Errorf("the status line is %q, want it to say why nothing was updated", got)
 	}
 	mod, _ := core.LoadMod("mods/gamma.pw.toml")
@@ -569,5 +569,21 @@ func TestModsWaitsForAModToBeThereBeforeActingOnIt(t *testing.T) {
 	press(t, s, "p", "d", "u", "enter", "j", "k", "G", "g")
 	if out := strings.Join(body(t, s), "\n"); !strings.Contains(out, "The pack has no mods yet.") {
 		t.Errorf("the screen doesn't say the pack has no mods:\n%s", out)
+	}
+}
+
+func TestModsCheckResultDoesNotReplaceAnOpenBox(t *testing.T) {
+	setUpPack(t)
+	s := newModsScreen(packBackend{})
+	s.setSize(100, 24)
+	feed(t, s, s.activate()())
+	s.showDetails()
+	if !s.modal() {
+		t.Fatal("the details box isn't open")
+	}
+	box := s.overlay
+	s.update(modsCheckedMsg{name: "Alpha Mod", found: updatesFound{offers: []updateOffer{{name: "Alpha Mod"}}}})
+	if s.overlay != box || s.pending != nil {
+		t.Error("the details box was replaced by the update question")
 	}
 }

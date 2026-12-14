@@ -169,6 +169,17 @@ func claimsAll(o owner, entries []string) bool {
 	return true
 }
 
+// hiddenChosen is how many of the owners that are chosen the filter hides.
+func (p *picker) hiddenChosen() int {
+	shown := 0
+	for _, e := range p.visible {
+		if p.chosen[e.owner.key()] {
+			shown++
+		}
+	}
+	return len(p.chosen) - shown
+}
+
 // result is what was chosen: the owners, in the order of the list, and the entries to record for each.
 func (p *picker) result() (owners []owner, entries []string) {
 	for _, o := range p.owners {
@@ -180,8 +191,14 @@ func (p *picker) result() (owners []owner, entries []string) {
 }
 
 // titleLines are the lines of the box before the list: what is being related, what would be claimed, the filter and a
-// gap. The border is around all of it.
+// gap. The border is around all of it. A box with less room than all of them and a list drops them, the gap first, then
+// what would be claimed, then the filter.
 const titleLines = 4
+
+// titleCount is how many of the titleLines the box has room for, with its border and a line of the list.
+func (p *picker) titleCount() int {
+	return max(min(titleLines, p.height-3), 0)
+}
 
 func (p *picker) setSize(width, height int) {
 	p.width, p.height = width, height
@@ -190,7 +207,7 @@ func (p *picker) setSize(width, height int) {
 
 // listHeight is how many mods are shown at once: as many as there are, or as many as there is room for.
 func (p *picker) listHeight() int {
-	return max(min(len(p.visible), p.height-2-titleLines), 1)
+	return max(min(len(p.visible), p.height-2-p.titleCount()), 1)
 }
 
 // scroll scrolls the list so that the cursor is in it, and no further than the mods go.
@@ -337,11 +354,16 @@ func entriesLine(entries []string) string {
 func (p *picker) view() []string {
 	inner := min(p.width-4, 68)
 
-	filter := ui.Muted.Sprint("Filter: press / to search")
+	const label = "Filter: "
+	filter := ui.Muted.Sprint(label + "press / to search")
 	if p.filtering {
-		filter = "Filter: " + p.filter.String() + ui.Muted.Sprint("█")
+		filter = label + p.filter.fit(inner-len(label)-1) + ui.Muted.Sprint("█")
 	} else if !p.filter.empty() {
-		filter = "Filter: " + p.filter.String() + ui.Muted.Sprint("  (esc clears)")
+		filter = label + p.filter.fit(inner-len(label)-14) + ui.Muted.Sprint("  (esc clears)")
+	}
+	// What is chosen but not in the list now is still chosen
+	if hidden := p.hiddenChosen(); hidden > 0 {
+		filter += ui.Muted.Sprintf("  +%d hidden", hidden)
 	}
 
 	// Where the cursor is, when there are more mods than fit, so that it is known that the list goes on
@@ -349,11 +371,23 @@ func (p *picker) view() []string {
 		filter = spread(filter, ui.Muted.Sprintf("%d/%d", p.cursor+1, len(p.visible)), inner)
 	}
 
-	lines := []string{
+	title := []string{
 		ui.Bold.Sprint("Relate " + subjectsTitle(p.subjects) + " to"),
 		ui.Muted.Sprint("Claims: ") + entriesLine(p.entries()),
 		filter,
 		"",
+	}
+	// What is dropped first is the gap, then the claims, then the filter
+	var lines []string
+	switch p.titleCount() {
+	case 1:
+		lines = title[:1]
+	case 2:
+		lines = []string{title[0], title[2]}
+	case 3:
+		lines = title[:3]
+	case 4:
+		lines = title
 	}
 
 	if len(p.visible) == 0 {

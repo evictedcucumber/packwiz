@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -262,8 +263,13 @@ func (s *configScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 	return s, nil
 }
 
-// applyData unmarks files that are no longer there, as they can't be related.
+// applyData unmarks files that are no longer there, as they can't be related, and closes a box that was open over files
+// that changed.
 func (s *configScreen) applyData(data configData) {
+	// A box that was made from the old data would act on files and owners that may be gone
+	if s.overlay != nil && !reflect.DeepEqual(s.data.tree, data.tree) {
+		s.overlay = nil
+	}
 	s.data = data
 	present := map[string]bool{}
 	for _, m := range data.tree.Mods {
@@ -458,12 +464,11 @@ func (s *configScreen) openRelate() (screen, tea.Cmd) {
 		return s, nil
 	}
 	subjects := s.relateSubjects()
-	switch {
-	case len(subjects) == 0:
+	if len(subjects) == 0 {
 		s.status = warningStatus("Nothing to relate here: move to a file or a group of files")
-	default:
-		s.open(newPicker(subjects, s.data.owners, s.data.configDir))
+		return s, nil
 	}
+	s.open(newPicker(subjects, s.data.owners, s.data.configDir))
 	return s, nil
 }
 
@@ -546,10 +551,10 @@ func (s *configScreen) startRelate(p *picker) (screen, tea.Cmd) {
 	owners, entries := p.result()
 	s.busy = "Saving…"
 	backend := s.backend
-	return s, func() tea.Msg {
+	return s, exclusive(func() tea.Msg {
 		result, err := backend.relate(owners, entries)
 		return changedMsg{text: relateSummary(result, owners, entries), err: err}
-	}
+	})
 }
 
 func relateSummary(result relateResult, owners []owner, entries []string) string {
@@ -579,12 +584,12 @@ func relateSummary(result relateResult, owners []owner, entries []string) string
 func (s *configScreen) startUnrelate(u *unrelatePrompt) (screen, tea.Cmd) {
 	s.busy = "Saving…"
 	backend := s.backend
-	return s, func() tea.Msg {
+	return s, exclusive(func() tea.Msg {
 		if err := backend.unrelate(u.owner, u.entries); err != nil {
 			return changedMsg{err: err}
 		}
 		return changedMsg{text: fmt.Sprintf("%s no longer claims %s", u.owner.name, entriesLine(u.entries))}
-	}
+	})
 }
 
 func (s *configScreen) startRefresh() (screen, tea.Cmd) {
@@ -593,10 +598,10 @@ func (s *configScreen) startRefresh() (screen, tea.Cmd) {
 	}
 	s.busy = "Refreshing the index…"
 	backend := s.backend
-	return s, func() tea.Msg {
+	return s, exclusive(func() tea.Msg {
 		notices, err := backend.refresh()
 		return refreshedMsg{notices: notices, err: err}
-	}
+	})
 }
 
 func (s *configScreen) view() string {
@@ -635,9 +640,9 @@ func (s *configScreen) statusLine() string {
 	case s.status.text != "":
 		return s.status.render()
 	case s.searching:
-		return ui.Bold.Sprint("/") + " " + s.search.String() + ui.Muted.Sprint("█")
+		return ui.Bold.Sprint("/") + " " + s.search.fit(s.width-3) + ui.Muted.Sprint("█")
 	case !s.search.empty():
-		return ui.Bold.Sprint("/") + " " + s.search.String() + ui.Muted.Sprint("  (esc clears)")
+		return ui.Bold.Sprint("/") + " " + s.search.fit(s.width-17) + ui.Muted.Sprint("  (esc clears)")
 	}
 	return ""
 }

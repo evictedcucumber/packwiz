@@ -130,14 +130,13 @@ func (s *releaseScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 			s.tag = msg.data.preview.InRepository
 		}
 		s.doc.set(releaseReport(msg.data))
-		if len(msg.data.notices) > 0 {
-			s.status = infoStatus(strings.Join(msg.data.notices, " "))
-		}
+		s.addNotices(msg.data.notices)
 	case releaseCommittedMsg:
 		if msg.err != nil {
 			s.status = errorStatus(msg.err)
 		} else {
 			s.status = successStatus(commitSummary(msg.committed))
+			s.addNotices(msg.notices)
 		}
 		return s, s.startLoad()
 	case releaseMadeMsg:
@@ -162,6 +161,20 @@ func (s *releaseScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 	}
 	return s, nil
+}
+
+// addNotices says what the work said along the way after what the status already says, so that neither hides the other: an
+// error stays an error, and what was a success becomes a warning.
+func (s *releaseScreen) addNotices(notices []string) {
+	if len(notices) == 0 {
+		return
+	}
+	text := strings.Join(notices, " ")
+	if s.status.text == "" {
+		s.status = infoStatus(text)
+		return
+	}
+	s.status = status{strings.TrimRight(s.status.text, ".") + ". " + text, max(s.status.kind, statusWarning)}
 }
 
 func commitSummary(committed []string) string {
@@ -306,8 +319,18 @@ func (s *releaseScreen) updateOverlay(msg tea.Msg) (screen, tea.Cmd) {
 			return releaseCommittedMsg{committed, notices, err}
 		})
 	case askRelease:
-		version, tag := s.version, s.tagging()
+		version, tag, confirmed := s.version, s.tagging(), s.data.preview.Release.Version
 		return s, s.start("Releasing…", func(func(string)) tea.Msg {
+			// What was asked about may not be what is released now, as the pack, its commits or the log can have changed since
+			// it was worked out. The pack is the job's alone from here to the end of the release, so what is checked is what
+			// is released.
+			data, err := backend.loadRelease(version)
+			if err != nil {
+				return releaseMadeMsg{err: err}
+			}
+			if now := data.preview.Release.Version; !data.preview.HasChanges || now != confirmed {
+				return releaseMadeMsg{err: fmt.Errorf("the release is not %s now, so nothing was released: look at it again, and release if it is right", confirmed)}
+			}
 			outcome, err := backend.release(version, tag)
 			return releaseMadeMsg{outcome, err}
 		})
@@ -328,8 +351,13 @@ func (s *releaseScreen) made(msg releaseMadeMsg) (screen, tea.Cmd) {
 	default:
 		s.status = successStatus("Released " + o.version)
 	}
-	// The version that was asked for was for that release
-	s.version = ""
+	if msg.err == nil {
+		s.addNotices(o.notices)
+		// The version that was asked for was for that release, but a release that failed may be tried again
+		if o.made {
+			s.version = ""
+		}
+	}
 	return s, s.startLoad()
 }
 

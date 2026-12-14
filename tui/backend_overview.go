@@ -29,6 +29,8 @@ type overviewData struct {
 	sides                      map[string]int
 	// config is how many config files are claimed, nothing claims, and are claimed but don't exist
 	config stateCounts
+	// notices are what reading the pack said, in plain text
+	notices []string
 }
 
 // overviewBackend is what the overview screen needs of the pack.
@@ -40,7 +42,7 @@ type overviewBackend interface {
 }
 
 func (packBackend) loadOverview() (overviewData, error) {
-	pack, err := core.LoadPack()
+	pack, notices, err := loadPackNotices()
 	if err != nil {
 		return overviewData{}, err
 	}
@@ -60,7 +62,7 @@ func (packBackend) loadOverview() (overviewData, error) {
 	data := overviewData{
 		name: pack.Name, author: pack.Author, version: pack.Version, description: pack.Description,
 		indexFile: pack.Index.File, files: len(index.Files), mods: len(mods),
-		sides: make(map[string]int), config: countStates(tree),
+		sides: make(map[string]int), config: countStates(tree), notices: notices,
 	}
 	for _, m := range mods {
 		if m.AddedAsDependency {

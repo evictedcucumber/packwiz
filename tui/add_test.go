@@ -543,3 +543,34 @@ func TestAddSearchMarksWhatThePackHas(t *testing.T) {
 		t.Errorf("the result is %q, want it without a mark as the pack hasn't got it", rows[2])
 	}
 }
+
+func TestAddTakesAnAddressWhoseSchemeIsInCapitals(t *testing.T) {
+	f := newFakeAdd()
+	s := addOn(t, f)
+	typeText(t, s, "HTTPS://modrinth.com/mod/sodium")
+	press(t, s, "enter")
+	if len(f.searches) != 0 || len(f.plans) != 1 {
+		t.Errorf("the searches are %v and the plans %v, want an address planned and not searched for", f.searches, f.plans)
+	}
+}
+
+func TestAddMarksTheProjectThatWasAddedAndNotOneWithTheSameTitle(t *testing.T) {
+	f := newFakeAdd()
+	f.results.Found[1].Title, f.results.Found[1].InPack = "Sodium", false
+	s := addOn(t, f)
+	typeText(t, s, "sodium")
+	press(t, s, "enter", "enter", "y")
+	rows := body(t, s)
+	if !strings.Contains(rows[2], "in the pack") || strings.Contains(rows[3], "in the pack") {
+		t.Errorf("the results are %q and %q, want only the project that was added marked", rows[2], rows[3])
+	}
+}
+
+func TestAddIgnoresASearchThatWasForAnotherKind(t *testing.T) {
+	s := addOn(t, newFakeAdd())
+	press(t, s, "tab")
+	s.update(addSearchedMsg{query: "sodium", kind: 0, results: newFakeAdd().results})
+	if out := s.view(); strings.Contains(out, "Sodium Extra") {
+		t.Errorf("the screen shows what was found for mods under resource packs:\n%s", out)
+	}
+}

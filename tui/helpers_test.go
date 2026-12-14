@@ -30,7 +30,7 @@ func writeMod(t *testing.T, slug, name, configFiles, extra string) {
 	content := "name = \"" + name + "\"\nfilename = \"" + slug + ".jar\"\n" + configFiles + "\n" + `
 [download]
 hash-format = "sha256"
-hash = "abc"
+hash = "abababababababababababababababababababababababababababababababab"
 url = "https://example.invalid/` + slug + `.jar"
 ` + extra
 	writeFile(t, "mods/"+slug+".pw.toml", content)

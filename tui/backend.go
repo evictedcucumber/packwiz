@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/evictedcucumber/packwiz/core"
+	"github.com/evictedcucumber/packwiz/internal/notice"
 )
 
 // configData is what the config screen shows: the pack's config files by who claims each, and everyone who could claim one.
@@ -44,12 +45,27 @@ type configBackend interface {
 	refresh() (notices []string, err error)
 }
 
+// loadPackNotices is core.LoadPack with what it says (such as the pack options it ignored) collected, since nothing may
+// reach the terminal while the TUI runs.
+func loadPackNotices() (pack core.Pack, said []string, err error) {
+	for _, n := range notice.Collect(func() { pack, err = core.LoadPack() }) {
+		said = append(said, n.Text)
+	}
+	return pack, said, err
+}
+
+// loadPack is loadPackNotices for work that has nowhere to show what is said.
+func loadPack() (core.Pack, error) {
+	pack, _, err := loadPackNotices()
+	return pack, err
+}
+
 // packBackend is the configBackend for the pack in the current directory. It does its work with core, the same as the
 // commands do, so what it writes is what they write.
 type packBackend struct{}
 
 func (packBackend) load() (configData, error) {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return configData{}, err
 	}
@@ -86,7 +102,7 @@ func (packBackend) load() (configData, error) {
 }
 
 func (packBackend) relate(owners []owner, entries []string) (relateResult, error) {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return relateResult{}, err
 	}
@@ -159,7 +175,7 @@ func (packBackend) relate(owners []owner, entries []string) (relateResult, error
 }
 
 func (packBackend) unrelate(o owner, entries []string) error {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return err
 	}
@@ -204,7 +220,7 @@ func (packBackend) unrelate(o owner, entries []string) error {
 }
 
 func (packBackend) refresh() ([]string, error) {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return nil, err
 	}

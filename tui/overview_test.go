@@ -168,3 +168,28 @@ type fakeOverview struct {
 func (f fakeOverview) loadOverview() (overviewData, error) { return f.data, f.loadErr }
 
 func (f fakeOverview) refresh() ([]string, error) { return f.notices, f.refreshErr }
+
+func TestOverviewScrollsWhenItDoesNotFit(t *testing.T) {
+	s := newOverview(t)
+	s.setSize(60, 6)
+	if got := len(lines(s.view())); got != 6 {
+		t.Fatalf("the view has %d lines, want 6", got)
+	}
+	first := lines(s.view())[1]
+	press(t, s, "down")
+	if lines(s.view())[1] == first {
+		t.Error("the overview didn't scroll")
+	}
+	if got := len(lines(s.view())); got != 6 {
+		t.Errorf("the view has %d lines after scrolling, want 6", got)
+	}
+}
+
+func TestOverviewSaysWhatReadingThePackSaid(t *testing.T) {
+	s := newOverviewScreen(fakeOverview{data: overviewData{name: "P", notices: []string{"option x is ignored"}}})
+	s.setSize(100, 24)
+	feed(t, s, s.activate()())
+	if got := statusOf(s); got != "option x is ignored" {
+		t.Errorf("the status line is %q, want what loading said", got)
+	}
+}

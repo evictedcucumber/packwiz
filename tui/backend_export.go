@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/modrinth"
 )
 
@@ -21,7 +20,7 @@ type exportNames struct {
 }
 
 func (packBackend) defaultExportName() (exportNames, error) {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return exportNames{}, err
 	}

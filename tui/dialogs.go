@@ -171,11 +171,16 @@ func (p *promptBox) update(msg tea.Msg) (overlay, overlayResult) {
 func (p *promptBox) keys() []key.Binding { return []key.Binding{keyOK, keyCancel} }
 
 func (p *promptBox) view() []string {
-	lines := []string{ui.Bold.Sprint(p.title)}
-	lines = append(lines, p.lines...)
-	lines = append(lines, "", p.input.String()+ui.Muted.Sprint("█"))
+	inner := min(p.width-4, dialogWidth)
+	typed := []string{p.input.fit(inner-1) + ui.Muted.Sprint("█")}
 	if p.problem != "" {
-		lines = append(lines, ui.Warning.Sprint(p.problem))
+		typed = append(typed, ui.Warning.Sprint(p.problem))
 	}
-	return frame(lines, min(p.width-4, dialogWidth))
+	// What says what the box is for gives way to what is typed, the title last, if there is no room for all of it
+	intro := append([]string{ui.Bold.Sprint(p.title)}, p.lines...)
+	intro = append(intro, "")
+	if room := max(p.height-2-len(typed), 0); len(intro) > room {
+		intro = intro[:room]
+	}
+	return frame(append(intro, typed...), inner)
 }

@@ -128,7 +128,7 @@ func TestUpdatesUpdatesEverythingThatIsFound(t *testing.T) {
 	if got := statusOf(s); got != "Updated 2 mods" {
 		t.Errorf("the status line is %q, want it to say how many mods were updated", got)
 	}
-	if rows := body(t, s); len(rows) != 0 && !strings.Contains(strings.Join(rows, ""), "up to date") {
+	if rows := body(t, s); !strings.Contains(strings.Join(rows, ""), "up to date") {
 		t.Errorf("the rows are %q, want nothing left to update", rows)
 	}
 	assertIndexIsConsistent(t)

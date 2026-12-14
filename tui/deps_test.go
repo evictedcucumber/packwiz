@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -42,8 +43,8 @@ func newDeps(t *testing.T) *depsScreen {
 func TestDepsReportsWhatTheModsNeedTheFirstTimeItIsShown(t *testing.T) {
 	s := newDeps(t)
 	// Alpha Mod records no dependencies, so Modrinth is asked for its version's
-	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/version/av1`,
-		httpmock.NewStringResponder(200, `{"id":"av1","dependencies":[]}`))
+	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/versions`,
+		httpmock.NewStringResponder(200, `[{"id":"av1","dependencies":[]}]`))
 	feed(t, s, s.activate()())
 
 	out := strings.Join(body(t, s), "\n")
@@ -59,8 +60,8 @@ func TestDepsReportsWhatTheModsNeedTheFirstTimeItIsShown(t *testing.T) {
 
 func TestDepsDoesNotReportAgainWhenSwitchedBackTo(t *testing.T) {
 	s := newDeps(t)
-	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/version/av1`,
-		httpmock.NewStringResponder(200, `{"id":"av1","dependencies":[]}`))
+	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/versions`,
+		httpmock.NewStringResponder(200, `[{"id":"av1","dependencies":[]}]`))
 	feed(t, s, s.activate()())
 	if cmd := s.activate(); cmd != nil {
 		t.Error("the dependencies were read again when the screen was shown a second time, which asks the network")
@@ -69,8 +70,8 @@ func TestDepsDoesNotReportAgainWhenSwitchedBackTo(t *testing.T) {
 
 func TestDepsSavesWhatItLookedUpWhenAsked(t *testing.T) {
 	s := newDeps(t)
-	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/version/av1`,
-		httpmock.NewStringResponder(200, `{"id":"av1","dependencies":[{"project_id":"gamma-id","dependency_type":"optional"}]}`))
+	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/versions`,
+		httpmock.NewStringResponder(200, `[{"id":"av1","dependencies":[{"project_id":"gamma-id","dependency_type":"optional"}]}]`))
 	feed(t, s, s.activate()())
 
 	if got := statusOf(s); got != "Looked up the dependencies of 1 mod on Modrinth: press s to save them to the pack" {
@@ -101,7 +102,7 @@ func TestDepsSavesWhatItLookedUpWhenAsked(t *testing.T) {
 
 func TestDepsSaysWhichModsCouldNotBeLookedUp(t *testing.T) {
 	s := newDeps(t)
-	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/version/av1`, httpmock.NewErrorResponder(errors.New("no network")))
+	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/versions`, httpmock.NewErrorResponder(errors.New("no network")))
 	feed(t, s, s.activate()())
 
 	if got := statusOf(s); got != "Couldn't look up the dependencies of Alpha Mod" {
@@ -124,9 +125,11 @@ func TestDepsSaysWhenNoModComesFromModrinth(t *testing.T) {
 func TestDepsLooksEverythingUpAgainWhenAsked(t *testing.T) {
 	s := newDeps(t)
 	asked := 0
-	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/version/`, func(*http.Request) (*http.Response, error) {
-		asked++
-		return httpmock.NewStringResponse(200, `{"id":"v","dependencies":[]}`), nil
+	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/versions`, func(req *http.Request) (*http.Response, error) {
+		var ids []string
+		_ = json.Unmarshal([]byte(req.URL.Query().Get("ids")), &ids)
+		asked += len(ids)
+		return httpmock.NewStringResponse(200, `[]`), nil
 	})
 	feed(t, s, s.activate()())
 	first := asked
@@ -139,8 +142,8 @@ func TestDepsLooksEverythingUpAgainWhenAsked(t *testing.T) {
 
 func TestDepsWritesNothingToTheTerminal(t *testing.T) {
 	s := newDeps(t)
-	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/version/av1`,
-		httpmock.NewStringResponder(200, `{"id":"av1","dependencies":[]}`))
+	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/versions`,
+		httpmock.NewStringResponder(200, `[{"id":"av1","dependencies":[]}]`))
 	out := cmdtest.CaptureStdout(t, func() {
 		feed(t, s, s.activate()())
 		press(t, s, "s", "r", "c")

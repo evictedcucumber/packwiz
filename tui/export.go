@@ -134,7 +134,7 @@ func (s *exportScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 
 func (s *exportScreen) updateKey(msg tea.KeyPressMsg) (screen, tea.Cmd) {
 	s.status = status{}
-	if s.doc.handleKey(msg, s.bodyHeight()-s.settingsHeight()) {
+	if s.doc.handleKey(msg, s.reportHeight()) {
 		return s, nil
 	}
 	switch {
@@ -164,6 +164,8 @@ func (s *exportScreen) chooseMode(mode exportMode) {
 		mode = modeMrpack
 	}
 	s.mode = mode
+	// A name typed for one kind of pack isn't the name of another
+	s.output = ""
 	switch mode {
 	case modeServer:
 		s.status = infoStatus("Exporting the server pack")
@@ -258,7 +260,19 @@ func exportReport(r *modrinth.ExportResult) func(width int) []string {
 	}
 }
 
-func (s *exportScreen) settingsHeight() int { return 5 }
+// instructions is what to do with a Bisect pack, wrapped, which is shown above the report.
+func (s *exportScreen) instructions() []string {
+	if s.result == nil || !s.result.Bisect || s.result.Instructions == "" {
+		return nil
+	}
+	return wrap(s.result.Instructions, s.width, "  ")
+}
+
+// reportHeight is how many lines the report has: what is left of the body under the settings, the result and the
+// instructions.
+func (s *exportScreen) reportHeight() int {
+	return max(s.bodyHeight()-5-len(s.instructions()), 0)
+}
 
 func (s *exportScreen) view() string {
 	radio := func(mode exportMode, label string) string {
@@ -292,17 +306,13 @@ func (s *exportScreen) view() string {
 		field("Domains", domains),
 		"",
 	}
-	room := s.bodyHeight() - len(lines) - 1
 	switch {
 	case s.result != nil:
 		lines = append(lines, ui.Success.Sprint("Exported to "+s.result.Path))
-		if s.result.Bisect && s.result.Instructions != "" {
-			for _, line := range wrap(s.result.Instructions, s.width, "  ") {
-				lines = append(lines, ui.Info.Sprint(line))
-				room--
-			}
+		for _, line := range s.instructions() {
+			lines = append(lines, ui.Info.Sprint(line))
 		}
-		lines = append(lines, s.doc.window(s.width, max(room, 0))...)
+		lines = append(lines, s.doc.window(s.width, s.reportHeight())...)
 	default:
 		lines = append(lines, messageBody("Press enter to export the pack.")...)
 	}

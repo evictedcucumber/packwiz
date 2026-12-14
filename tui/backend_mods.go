@@ -73,7 +73,7 @@ type modsBackend interface {
 }
 
 func (packBackend) loadMods() (modsData, error) {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return modsData{}, err
 	}
@@ -133,7 +133,7 @@ func newModRow(m *core.Mod, projectNames map[string]string) modRow {
 // changeMod reads a mod's metadata file, has change make its change to it, and saves it with the index and pack that
 // follow from it, as the commands that change one mod do.
 func changeMod(path string, change func(*core.Mod)) error {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return err
 	}
@@ -161,7 +161,7 @@ func (packBackend) setDependency(path string, dependency bool) error {
 }
 
 func (packBackend) saveList(server bool) (string, error) {
-	pack, err := core.LoadPack()
+	pack, err := loadPack()
 	if err != nil {
 		return "", err
 	}
