@@ -2,13 +2,11 @@ package cmdshared
 
 import "strings"
 
-// GetRawForgeVersion strips the Minecraft version from a "<mc>-<loader>" version.
+// GetRawForgeVersion strips the Minecraft version from a "<mc>-<loader>" version, keeping any further dashes.
 func GetRawForgeVersion(version string) string {
-	var wantedVersion string
-	if strings.Contains(version, "-") {
-		wantedVersion = strings.Split(version, "-")[1]
-	} else {
-		wantedVersion = version
+	_, loaderVersion, found := strings.Cut(version, "-")
+	if !found {
+		return version
 	}
-	return wantedVersion
+	return loaderVersion
 }

@@ -10,7 +10,7 @@ func TestGetRawForgeVersion(t *testing.T) {
 	}{
 		{"mc-loader format", "1.20.1-47.1.106", "47.1.106"},
 		{"loader only", "47.1.106", "47.1.106"},
-		{"multiple dashes", "1.20.1-47.1.106-beta", "47.1.106"},
+		{"multiple dashes", "1.20.1-47.1.106-beta", "47.1.106-beta"},
 		{"empty string", "", ""},
 	}
 
