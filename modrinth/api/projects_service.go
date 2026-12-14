@@ -16,7 +16,11 @@ type ProjectsService struct {
 //
 // Modrinth API docs: https://docs.modrinth.com/api/operations/getproject/
 func (s *ProjectsService) Get(idOrSlug string) (*Project, error) {
-	req, err := s.client.newRequest(http.MethodGet, "project/"+idOrSlug, nil)
+	id, err := pathID(idOrSlug)
+	if err != nil {
+		return nil, err
+	}
+	req, err := s.client.newRequest(http.MethodGet, "project/"+id)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +36,7 @@ func (s *ProjectsService) Get(idOrSlug string) (*Project, error) {
 //
 // Modrinth API docs: https://docs.modrinth.com/api/operations/getprojects/
 func (s *ProjectsService) GetMultiple(ids []string) ([]*Project, error) {
-	req, err := s.client.newRequest(http.MethodGet, "projects", nil)
+	req, err := s.client.newRequest(http.MethodGet, "projects")
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +72,7 @@ type SearchOptions struct {
 //
 // Modrinth API docs: https://docs.modrinth.com/api/operations/searchprojects/
 func (s *ProjectsService) Search(options SearchOptions) (*SearchResult, error) {
-	req, err := s.client.newRequest(http.MethodGet, "search", nil)
+	req, err := s.client.newRequest(http.MethodGet, "search")
 	if err != nil {
 		return nil, err
 	}

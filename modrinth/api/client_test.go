@@ -2,12 +2,13 @@ package api
 
 import (
 	"encoding/json"
-	"io"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 // newTestClient returns a Client pointed at a test server running handler,
@@ -64,7 +65,7 @@ func TestNewRequestGetNoBody(t *testing.T) {
 	c := NewClient(nil)
 	c.UserAgent = "packwiz-test"
 
-	req, err := c.newRequest(http.MethodGet, "project/foo", nil)
+	req, err := c.newRequest(http.MethodGet, "project/foo")
 	if err != nil {
 		t.Fatalf("newRequest() returned error: %v", err)
 	}
@@ -91,7 +92,7 @@ func TestNewRequestEmptyUserAgent(t *testing.T) {
 	c := NewClient(nil)
 	c.UserAgent = ""
 
-	req, err := c.newRequest(http.MethodGet, "project/foo", nil)
+	req, err := c.newRequest(http.MethodGet, "project/foo")
 	if err != nil {
 		t.Fatalf("newRequest() returned error: %v", err)
 	}
@@ -100,48 +101,11 @@ func TestNewRequestEmptyUserAgent(t *testing.T) {
 	}
 }
 
-func TestNewRequestWithBody(t *testing.T) {
-	c := NewClient(nil)
-
-	type payload struct {
-		Note string `json:"note"`
-	}
-	req, err := c.newRequest(http.MethodPost, "thing", payload{Note: "a & b < c"})
-	if err != nil {
-		t.Fatalf("newRequest() returned error: %v", err)
-	}
-
-	if got := req.Header.Get("Content-Type"); got != "application/json" {
-		t.Errorf("Content-Type header = %q, want application/json", got)
-	}
-
-	body, err := io.ReadAll(req.Body)
-	if err != nil {
-		t.Fatalf("failed to read request body: %v", err)
-	}
-	// SetEscapeHTML(false) must be honoured, so '&' and '<' stay literal
-	// rather than becoming & / <.
-	got := strings.TrimSpace(string(body))
-	want := `{"note":"a & b < c"}`
-	if got != want {
-		t.Errorf("request body = %q, want %q", got, want)
-	}
-}
-
 func TestNewRequestInvalidRelativeURL(t *testing.T) {
 	c := NewClient(nil)
-	_, err := c.newRequest(http.MethodGet, "%zz", nil)
+	_, err := c.newRequest(http.MethodGet, "%zz")
 	if err == nil {
 		t.Error("expected error for an unparseable relative URL, got nil")
-	}
-}
-
-func TestNewRequestUnencodableBody(t *testing.T) {
-	c := NewClient(nil)
-	// A channel cannot be marshalled to JSON.
-	_, err := c.newRequest(http.MethodPost, "thing", make(chan int))
-	if err == nil {
-		t.Error("expected error for a body that cannot be JSON-encoded, got nil")
 	}
 }
 
@@ -151,7 +115,7 @@ func TestDoDecodesSuccessResponse(t *testing.T) {
 		_, _ = w.Write([]byte(`{"value":"hello"}`))
 	})
 
-	req, err := c.newRequest(http.MethodGet, "thing", nil)
+	req, err := c.newRequest(http.MethodGet, "thing")
 	if err != nil {
 		t.Fatalf("newRequest() returned error: %v", err)
 	}
@@ -172,7 +136,7 @@ func TestDoWithNilOutputIgnoresBody(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	req, err := c.newRequest(http.MethodGet, "thing", nil)
+	req, err := c.newRequest(http.MethodGet, "thing")
 	if err != nil {
 		t.Fatalf("newRequest() returned error: %v", err)
 	}
@@ -187,7 +151,7 @@ func TestDoNon2xxWithJSONErrorBody(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":"not_found","description":"no such project"}`))
 	})
 
-	req, err := c.newRequest(http.MethodGet, "project/missing", nil)
+	req, err := c.newRequest(http.MethodGet, "project/missing")
 	if err != nil {
 		t.Fatalf("newRequest() returned error: %v", err)
 	}
@@ -217,7 +181,7 @@ func TestDoNon2xxWithNonJSONBody(t *testing.T) {
 		_, _ = w.Write([]byte("<html>oops</html>"))
 	})
 
-	req, err := c.newRequest(http.MethodGet, "thing", nil)
+	req, err := c.newRequest(http.MethodGet, "thing")
 	if err != nil {
 		t.Fatalf("newRequest() returned error: %v", err)
 	}
@@ -240,7 +204,7 @@ func TestDoNetworkError(t *testing.T) {
 	baseURL, _ := url.Parse("http://127.0.0.1:0/")
 	c.BaseURL = baseURL
 
-	req, err := c.newRequest(http.MethodGet, "thing", nil)
+	req, err := c.newRequest(http.MethodGet, "thing")
 	if err != nil {
 		t.Fatalf("newRequest() returned error: %v", err)
 	}
@@ -286,5 +250,101 @@ func TestErrorResponseJSONShape(t *testing.T) {
 	}
 	if errResp.ErrorType != "rate_limited" || errResp.Description != "slow down" {
 		t.Errorf("got %+v, want ErrorType=rate_limited Description=%q", errResp, "slow down")
+	}
+}
+
+func TestIDsArePathEscaped(t *testing.T) {
+	var got []string
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.EscapedPath())
+		_, _ = w.Write([]byte("{}"))
+	})
+
+	if _, err := c.Projects.Get("a/b?c#d"); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = c.Versions.ListVersions("x y/../z", ListVersionsOptions{}) // "{}" isn't a list; only the path matters
+	if _, err := c.Versions.Get("v%2F1"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/project/a%2Fb%3Fc%23d", "/project/x%20y%2F..%2Fz/version", "/version/v%252F1"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("paths = %v, want %v", got, want)
+	}
+}
+
+func TestDotSegmentIDsAreRefused(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request to %s", r.URL)
+	})
+	for _, id := range []string{"", ".", ".."} {
+		if _, err := c.Projects.Get(id); err == nil {
+			t.Errorf("Projects.Get(%q) succeeded", id)
+		}
+		if _, err := c.Versions.Get(id); err == nil {
+			t.Errorf("Versions.Get(%q) succeeded", id)
+		}
+		if _, err := c.Versions.ListVersions(id, ListVersionsOptions{}); err == nil {
+			t.Errorf("ListVersions(%q) succeeded", id)
+		}
+	}
+}
+
+func TestRequestStallingInTheBodyTimesOut(t *testing.T) {
+	old := requestTimeout
+	requestTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { requestTimeout = old })
+
+	release := make(chan struct{})
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{"))
+		w.(http.Flusher).Flush()
+		<-release
+	})
+	t.Cleanup(func() { close(release) })
+
+	if _, err := c.Projects.Get("p"); err == nil {
+		t.Error("expected an error from a body that never finishes")
+	}
+}
+
+func TestAnswerLargerThanTheCapIsRefused(t *testing.T) {
+	old := maxResponseSize
+	maxResponseSize = 16
+	t.Cleanup(func() { maxResponseSize = old })
+
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"value":"` + strings.Repeat("x", 100) + `"}`))
+	})
+	req, err := c.newRequest(http.MethodGet, "thing")
+	if err != nil {
+		t.Fatalf("newRequest() returned error: %v", err)
+	}
+	var out struct {
+		Value string `json:"value"`
+	}
+	if err := c.do(req, &out); err == nil || out.Value != "" {
+		t.Errorf("do() = %v with value %q, want an error and nothing decoded", err, out.Value)
+	}
+}
+
+func TestErrorBodyLargerThanTheCapStillGivesTheStatus(t *testing.T) {
+	old := maxResponseSize
+	maxResponseSize = 16
+	t.Cleanup(func() { maxResponseSize = old })
+
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTeapot)
+		_, _ = w.Write([]byte(strings.Repeat("x", 100)))
+	})
+	req, err := c.newRequest(http.MethodGet, "thing")
+	if err != nil {
+		t.Fatalf("newRequest() returned error: %v", err)
+	}
+	var errResp *ErrorResponse
+	if err := c.do(req, nil); !errors.As(err, &errResp) || errResp.StatusCode != http.StatusTeapot {
+		t.Errorf("do() = %v, want an ErrorResponse with status 418", err)
 	}
 }

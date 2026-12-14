@@ -3,18 +3,27 @@
 package api
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 const (
 	defaultBaseURL   = "https://api.modrinth.com/v2/"
-	defaultUserAgent = "packwiz"
+	defaultUserAgent = "evictedcucumber/packwiz"
 )
+
+// requestTimeout bounds a whole request, body included, as the transport's
+// timeouts stop only at the response headers.
+var requestTimeout = 60 * time.Second
+
+// maxResponseSize caps how much of a response is read: the API's answers are small.
+var maxResponseSize int64 = 32 << 20
 
 // Client manages communication with the Modrinth API.
 type Client struct {
@@ -50,30 +59,17 @@ func NewClient(httpClient *http.Client) *Client {
 
 // newRequest creates an API request. urlStr is resolved relative to the
 // client's BaseURL, and should be specified without a preceding slash.
-func (c *Client) newRequest(method string, urlStr string, body interface{}) (*http.Request, error) {
+func (c *Client) newRequest(method string, urlStr string) (*http.Request, error) {
 	u, err := c.BaseURL.Parse(urlStr)
 	if err != nil {
 		return nil, err
 	}
 
-	var buf io.ReadWriter
-	if body != nil {
-		buf = &bytes.Buffer{}
-		enc := json.NewEncoder(buf)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(body); err != nil {
-			return nil, err
-		}
-	}
-
-	req, err := http.NewRequest(method, u.String(), buf)
+	req, err := http.NewRequest(method, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
 
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
 	req.Header.Set("Accept", "application/json")
 	if c.UserAgent != "" {
 		req.Header.Set("User-Agent", c.UserAgent)
@@ -84,7 +80,9 @@ func (c *Client) newRequest(method string, urlStr string, body interface{}) (*ht
 
 // do sends an API request and JSON-decodes the response body into v.
 func (c *Client) do(req *http.Request, v interface{}) error {
-	resp, err := c.client.Do(req)
+	ctx, cancel := context.WithTimeout(req.Context(), requestTimeout)
+	defer cancel()
+	resp, err := c.client.Do(req.WithContext(ctx))
 	if err != nil {
 		return err
 	}
@@ -92,7 +90,7 @@ func (c *Client) do(req *http.Request, v interface{}) error {
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		errResp := &ErrorResponse{StatusCode: resp.StatusCode}
-		data, readErr := io.ReadAll(resp.Body)
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 		if readErr == nil {
 			// Best-effort decode; fall back to a bare status-code error below
 			// if the body isn't the expected JSON error shape.
@@ -102,7 +100,7 @@ func (c *Client) do(req *http.Request, v interface{}) error {
 	}
 
 	if v != nil {
-		return json.NewDecoder(resp.Body).Decode(v)
+		return json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(v)
 	}
 	return nil
 }
@@ -120,4 +118,13 @@ func (e *ErrorResponse) Error() string {
 		return fmt.Sprintf("modrinth API returned status %d", e.StatusCode)
 	}
 	return fmt.Sprintf("modrinth API returned status %d: %s - %s", e.StatusCode, e.ErrorType, e.Description)
+}
+
+// pathID escapes an ID or slug for use as one path segment. It refuses the
+// empty string and dot segments, which would change which route is requested.
+func pathID(id string) (string, error) {
+	if id == "" || id == "." || id == ".." {
+		return "", errors.New("invalid Modrinth ID " + fmt.Sprintf("%q", id))
+	}
+	return url.PathEscape(id), nil
 }

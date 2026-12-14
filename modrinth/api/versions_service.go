@@ -22,7 +22,11 @@ type ListVersionsOptions struct {
 //
 // Modrinth API docs: https://docs.modrinth.com/api/operations/getprojectversions/
 func (s *VersionsService) ListVersions(projectIDOrSlug string, options ListVersionsOptions) ([]*Version, error) {
-	req, err := s.client.newRequest(http.MethodGet, "project/"+projectIDOrSlug+"/version", nil)
+	id, err := pathID(projectIDOrSlug)
+	if err != nil {
+		return nil, err
+	}
+	req, err := s.client.newRequest(http.MethodGet, "project/"+id+"/version")
 	if err != nil {
 		return nil, err
 	}
@@ -54,8 +58,12 @@ func (s *VersionsService) ListVersions(projectIDOrSlug string, options ListVersi
 // Get fetches a single version by its ID.
 //
 // Modrinth API docs: https://docs.modrinth.com/api/operations/getversion/
-func (s *VersionsService) Get(id string) (*Version, error) {
-	req, err := s.client.newRequest(http.MethodGet, "version/"+id, nil)
+func (s *VersionsService) Get(versionID string) (*Version, error) {
+	id, err := pathID(versionID)
+	if err != nil {
+		return nil, err
+	}
+	req, err := s.client.newRequest(http.MethodGet, "version/"+id)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +79,7 @@ func (s *VersionsService) Get(id string) (*Version, error) {
 //
 // Modrinth API docs: https://docs.modrinth.com/api/operations/getversions/
 func (s *VersionsService) GetMultiple(ids []string) ([]*Version, error) {
-	req, err := s.client.newRequest(http.MethodGet, "versions", nil)
+	req, err := s.client.newRequest(http.MethodGet, "versions")
 	if err != nil {
 		return nil, err
 	}
