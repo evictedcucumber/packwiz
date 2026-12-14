@@ -75,7 +75,7 @@ func TestMessage(t *testing.T) {
 		{
 			"mod without a version",
 			[]changelog.Change{{Kind: changelog.ModAdded, Name: "Sodium", Side: core.ClientSide}},
-			"feat(mods): add Sodium (client)",
+			`feat(mods): add Sodium "" (client)`,
 		},
 
 		{"config changed", []changelog.Change{{Kind: changelog.FileChanged, Path: "config/sodium.json"}}, "fix(config): change config/sodium.json"},
@@ -195,5 +195,88 @@ func TestIndexFileRejectsAbsolutePath(t *testing.T) {
 	pack.Index.File = "sub/../index.toml"
 	if got, err := indexFile(pack); err != nil || got != "index.toml" {
 		t.Errorf("indexFile() = %q, %v, want the cleaned path index.toml", got, err)
+	}
+}
+
+// Whatever a mod is called, the changelog must read back from the message the change that was written
+func TestMessageRoundTripsHostileNames(t *testing.T) {
+	names := []string{
+		"Sodium",
+		"X -> Y",
+		"Mod (client)",
+		"Mod (server)",
+		"Mod (both)",
+		"A, B",
+		`Say "hi"`,
+		`"Quoted" start`,
+		"Back`tick`s",
+		"Ends with ->",
+		"Ends with ->  ",
+		"-> Starts with arrow",
+		"Wow! Mod",
+		"feat!: sneaky",
+		"fix(config): sneaky",
+		"Mod: the sequel",
+		"Mod 1.0",
+		"- bullet",
+		"Line one\nLine two",
+		"Line one\n\n- add Evil 1 (server)",
+		"Tab\there",
+	}
+	versions := []struct{ from, to string }{
+		{"1.0", "2.0"},
+		{"1 -> 2", "3 -> 4"},
+		{"1.0", "a -> b"},
+		{`"q"`, `x"`},
+		{"", "2"},
+		{"1 (client)", "2 (server)"},
+		{"line\nbreak", "two words"},
+	}
+	sides := []string{core.ClientSide, core.ServerSide, core.UniversalSide}
+
+	var cases []changelog.Change
+	for _, name := range names {
+		for _, side := range sides {
+			for _, v := range versions {
+				cases = append(cases,
+					changelog.Change{Kind: changelog.ModAdded, Name: name, Side: side, To: v.to},
+					changelog.Change{Kind: changelog.ModRemoved, Name: name, Side: side, From: v.from},
+					changelog.Change{Kind: changelog.ModUpdated, Name: name, Side: side, From: v.from, To: v.to},
+				)
+			}
+		}
+	}
+
+	// Compared as written: the name is flattened to one line, versions are exact
+	want := func(c changelog.Change) changelog.Change {
+		c.Name, c.Path = oneLine(c.Name), ""
+		return c
+	}
+	other := changelog.Change{Kind: changelog.ModAdded, Path: "mods/other.pw.toml", Name: "Other", Side: core.ClientSide, To: "1"}
+
+	for _, c := range cases {
+		c.Path = "mods/x.pw.toml"
+		for _, withOther := range []bool{false, true} {
+			changes := []changelog.Change{c}
+			wantChanges := []changelog.Change{want(c)}
+			if withOther {
+				changes = append(changes, other)
+				wantChanges = append(wantChanges, want(other))
+			}
+			message := Message(changes)
+			subject, body, _ := strings.Cut(message, "\n\n")
+
+			got := changelog.ChangesFromCommits([]changelog.Commit{{Subject: subject, Body: body}})
+			if len(got) != len(wantChanges) {
+				t.Errorf("%+v (with other %v) wrote\n%s\nwhich reads as %+v", c, withOther, message, got)
+				continue
+			}
+			for i := range got {
+				got[i].Path = ""
+				if got[i] != wantChanges[i] {
+					t.Errorf("%+v (with other %v) wrote\n%s\nwhich reads as %+v, want %+v", c, withOther, message, got[i], wantChanges[i])
+				}
+			}
+		}
 	}
 }

@@ -129,7 +129,10 @@ func runRelease(versionOverride, since string) error {
 	}
 	if !released {
 		// Nothing was released, but that can still change the changelog, and this command isn't going to commit it
-		if dirty, err := r.dirty(); err == nil && dirty {
+		dirty, err := r.dirty()
+		if err != nil {
+			ui.Warning.Printf("Couldn't tell whether the pack changed: %v\n", err)
+		} else if dirty {
 			ui.Info.Println(`The pack changed; commit it with "packwiz commit".`)
 		}
 		return nil
@@ -190,9 +193,11 @@ func ReleaseAndTag(versionOverride, since string) (Released, error) {
 	}
 	result := Released{Made: made.Made, Release: made.Release, NoChanges: made.NoChanges, Notices: made.Notices}
 	if !made.Made {
-		if dirty, err := r.dirty(); err == nil {
-			result.Dirty = dirty
+		dirty, err := r.dirty()
+		if err != nil {
+			result.Notices = append(result.Notices, fmt.Sprintf("Couldn't tell whether the pack changed: %v", err))
 		}
+		result.Dirty = dirty
 		return result, nil
 	}
 	if result.Tag, err = commitRelease(r, made.Release); err != nil {

@@ -19,6 +19,7 @@ package git
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/evictedcucumber/packwiz/changelog"
 )
@@ -69,17 +70,17 @@ func Message(changes []changelog.Change) string {
 // CategoryMessage is the message for a file in a category (see core.FileCategories), which is a chore as it doesn't change
 // what the pack contains: verb is "add", "change" or "remove".
 func CategoryMessage(category, verb, path string) string {
-	return "chore(" + category + "): " + verb + " " + path
+	return "chore(" + oneLine(category) + "): " + verb + " " + changelog.QuoteIfNeeded(path)
 }
 
 // ReleaseMessage is the message for the commit that records a release.
 func ReleaseMessage(version string) string {
-	return "chore(release): " + version
+	return "chore(release): " + oneLine(version)
 }
 
 // TagName is the name of the tag for a release.
 func TagName(version string) string {
-	return "v" + version
+	return "v" + oneLine(version)
 }
 
 // scope is the kind of content (see changelog.ContentKind) if all the changes are to that kind, "mods" if they are to
@@ -138,34 +139,29 @@ func subject(changes []changelog.Change) string {
 		{"update", files, "config file"},
 	} {
 		if p.count > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d %s", p.verb, p.count, plural(p.count, p.noun)))
+			parts = append(parts, fmt.Sprintf("%s %d %s", p.verb, p.count, changelog.Plural(p.count, p.noun)))
 		}
 	}
 	return strings.Join(parts, ", ")
 }
 
-func plural(n int, noun string) string {
-	if n == 1 {
-		return noun
-	}
-	return noun + "s"
-}
-
-// line describes one change, e.g. "update Iris 1.7.0 -> 1.7.1 (client)".
+// line describes one change, e.g. "update Iris 1.7.0 -> 1.7.1 (client)". Whatever a mod's author or the pack's files
+// call things is written so that it can't start another line of the message (see changelog.QuoteIfNeeded), and so that
+// changelog.ChangesFromCommits reads back what was written.
 func line(c changelog.Change) string {
 	switch c.Kind {
 	case changelog.ModAdded:
-		return modLine("add", c.Name, c.To, c.Side)
+		return modLine("add", c.Name, changelog.QuoteIfNeeded(c.To), c.Side)
 	case changelog.ModRemoved:
-		return modLine("remove", c.Name, c.From, c.Side)
+		return modLine("remove", c.Name, changelog.QuoteIfNeeded(c.From), c.Side)
 	case changelog.ModUpdated:
-		return modLine("update", c.Name, c.From+" -> "+c.To, c.Side)
+		return modLine("update", c.Name, changelog.QuoteIfNeeded(c.From)+" -> "+changelog.QuoteIfNeeded(c.To), c.Side)
 	case changelog.FileAdded:
-		return "add " + c.Path
+		return "add " + changelog.QuotePath(c.Path)
 	case changelog.FileRemoved:
-		return "remove " + c.Path
+		return "remove " + changelog.QuotePath(c.Path)
 	default:
-		return "change " + c.Path
+		return "change " + changelog.QuotePath(c.Path)
 	}
 }
 
@@ -173,10 +169,11 @@ func modLine(verb, name, version, side string) string {
 	if side == "" {
 		side = "both"
 	}
-	parts := []string{verb, name}
-	if version != "" {
-		parts = append(parts, version)
-	}
-	parts = append(parts, "("+side+")")
-	return strings.Join(parts, " ")
+	return verb + " " + oneLine(name) + " " + version + " (" + side + ")"
+}
+
+// oneLine is s with every run of whitespace and control characters, line breaks among them, replaced by one space, so
+// that it stays on the line it is written on.
+func oneLine(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 }

@@ -1,13 +1,21 @@
 package git
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
+
+	"github.com/BurntSushi/toml"
 
 	"github.com/evictedcucumber/packwiz/changelog"
 	"github.com/evictedcucumber/packwiz/core"
@@ -41,7 +49,6 @@ func planCommits(changes []changelog.Change, others []commitStep, rest bool) []c
 			if c.IsMod() != mods {
 				continue
 			}
-			c := c
 			steps = append(steps, commitStep{message: Message([]changelog.Change{c}), change: &c})
 		}
 	}
@@ -111,6 +118,11 @@ func prepareCommit(preview bool) (committer, []commitStep, error) {
 		return committer{}, nil, err
 	}
 	steps := planCommits(changes, others, rest)
+	if len(steps) == 0 && !c.initial && !sameFiles(c.head.Index.Files, w.Index.Files) {
+		// Nothing changed since the last commit but its index no longer describes the files, which a run rewrites and
+		// commits (see runSteps)
+		steps = append(steps, commitStep{message: OtherMessage})
+	}
 	if c.initial {
 		steps = append([]commitStep{{message: InitialMessage, initial: true}}, steps...)
 	}
@@ -351,7 +363,7 @@ func (c committer) categorisedSteps(files []categorisedFile) ([]commitStep, erro
 func (c committer) warnUnknown() {
 	if len(c.unknown) > 0 {
 		notice.Warnf("Leaving %d %s that packwiz doesn't recognise uncommitted: %s",
-			len(c.unknown), plural(len(c.unknown), "file"), strings.Join(c.unknown, ", "))
+			len(c.unknown), changelog.Plural(len(c.unknown), "file"), strings.Join(c.unknown, ", "))
 	}
 	if len(c.unclaimed) > 0 {
 		notice.Warnf("%d config %s claimed by any mod, the mod loader or the pack: %s",
@@ -372,11 +384,11 @@ func (c committer) errNotReleasable(steps []commitStep) error {
 			lines = append(lines, fmt.Sprintf("  and %d more", n-5))
 		}
 		problems = append(problems, fmt.Sprintf("the pack has changes that aren't committed (%d %s):\n%s\nRun \"packwiz commit\" to commit them",
-			n, plural(n, "commit"), strings.Join(lines, "\n")))
+			n, changelog.Plural(n, "commit"), strings.Join(lines, "\n")))
 	}
 	if n := len(c.unknown); n > 0 {
 		problems = append(problems, fmt.Sprintf("the pack's folder has %d %s that packwiz doesn't recognise: %s\nCommit %s with git, or ignore %s in .gitignore",
-			n, plural(n, "file"), strings.Join(c.unknown, ", "), pronoun(n, "it", "them"), pronoun(n, "it", "them")))
+			n, changelog.Plural(n, "file"), strings.Join(c.unknown, ", "), pronoun(n, "it", "them"), pronoun(n, "it", "them")))
 	}
 	if n := len(c.unclaimed); n > 0 {
 		problems = append(problems, fmt.Sprintf("%d config %s claimed by any mod, the mod loader or the pack: %s\nClaim %s with \"packwiz config relate\", or delete %s",
@@ -425,8 +437,128 @@ func (c committer) changedBeyond(changes []changelog.Change) (rest bool, d dirty
 	return false, d, nil
 }
 
-// run makes the commits. Each commit is a pack that is consistent by itself.
-func (c committer) run(steps []commitStep, report func(message string)) error {
+// sameFiles reports whether two sets of index files are written the same, which is all that matters of them: they also
+// hold what a refresh found, which isn't.
+func sameFiles(a, b core.IndexFiles) bool {
+	encode := func(files core.IndexFiles) string {
+		var buf bytes.Buffer
+		if err := toml.NewEncoder(&buf).Encode(map[string]core.IndexFiles{"files": files}); err != nil {
+			return err.Error()
+		}
+		return buf.String()
+	}
+	return encode(a) == encode(b)
+}
+
+// exitProcess ends the program when a signal interrupts a run, and is replaced in tests.
+var exitProcess = os.Exit
+
+// packFilesMu keeps the files of a run from being written while an interrupted run puts them back and exits.
+var packFilesMu sync.Mutex
+
+// savedFile is a file's bytes from before a run, which is all there is to put back if the run is cut short.
+type savedFile struct {
+	path   string
+	data   []byte
+	exists bool // a file that didn't exist is removed when the files are put back
+}
+
+// restoreSaved puts the files back as they were. If one can't be, its bytes are written to a temporary file and the
+// error says where, so what the user had is never lost.
+func restoreSaved(files []savedFile) error {
+	var errs []error
+	for _, f := range files {
+		var err error
+		if f.exists {
+			err = core.WriteFileAtomic(f.path, f.data)
+		} else if removeErr := os.Remove(f.path); !errors.Is(removeErr, fs.ErrNotExist) {
+			err = removeErr
+		}
+		if err == nil {
+			continue
+		}
+		errs = append(errs, fmt.Errorf("couldn't put back %s: %w", f.path, err))
+		tmp, tmpErr := os.CreateTemp("", "packwiz-"+filepath.Base(f.path)+"-*")
+		if tmpErr == nil {
+			_, tmpErr = tmp.Write(f.data)
+			tmpErr = errors.Join(tmpErr, tmp.Close())
+		}
+		if tmpErr != nil {
+			errs = append(errs, fmt.Errorf("couldn't save what %s held either: %w", f.path, tmpErr))
+		} else {
+			errs = append(errs, fmt.Errorf("what %s held is saved in %s", f.path, tmp.Name()))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// run makes the commits. Each commit is a pack that is consistent by itself. If it fails, panics or is interrupted,
+// pack.toml and the index are put back as they were before it, so what the user had is never replaced with the state
+// of a commit part way through.
+func (c committer) run(steps []commitStep, report func(message string)) (err error) {
+	// The metadata files that RecordVersions rewrites before the first commit are saved too
+	rels := []string{c.packPath, c.indexPath}
+	for p := range c.w.Versions {
+		rels = append(rels, c.modPath(p))
+	}
+	saved := make([]savedFile, 0, len(rels))
+	for _, rel := range rels {
+		p := filepath.Join(packRoot(), filepath.FromSlash(rel))
+		data, readErr := os.ReadFile(p)
+		if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+			return readErr
+		}
+		saved = append(saved, savedFile{p, data, readErr == nil})
+	}
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
+	// finished is read and written with packFilesMu held. A signal that was already delivered when the run ended must
+	// not put back the files from before it.
+	finished := false
+	go func() {
+		select {
+		case <-signals:
+			packFilesMu.Lock()
+			defer packFilesMu.Unlock()
+			if !finished {
+				if restoreErr := restoreSaved(saved); restoreErr != nil {
+					fmt.Fprintln(os.Stderr, restoreErr)
+				}
+			}
+			// The lock stays held until the process is gone, so nothing writes in between
+			exitProcess(130)
+		case <-done:
+		}
+	}()
+
+	succeeded := false
+	defer func() {
+		recovered := recover()
+		signal.Stop(signals)
+		close(done)
+		packFilesMu.Lock()
+		if !succeeded {
+			if restoreErr := restoreSaved(saved); restoreErr != nil {
+				err = errors.Join(err, restoreErr)
+			}
+		}
+		finished = true
+		packFilesMu.Unlock()
+		if recovered != nil {
+			panic(recovered)
+		}
+	}()
+
+	if err := c.runSteps(steps, report); err != nil {
+		return err
+	}
+	succeeded = true
+	return nil
+}
+
+func (c committer) runSteps(steps []commitStep, report func(message string)) error {
 	// Versions belong in the commit of the mod they were looked up for, so they're in the files before any commit
 	if err := c.w.Index.RecordVersions(c.w.Versions); err != nil {
 		return err
@@ -448,12 +580,8 @@ func (c committer) run(steps []commitStep, report func(message string)) error {
 	for _, step := range steps {
 		if step.initial {
 			// Just the pack, with an index that has nothing in it yet
-			err := c.writeIndexAndPack(files, basePack)
-			if err == nil {
-				err = c.r.commitPaths(step.message, c.indexPath, c.packPath)
-			}
+			err := c.writeAndCommit(files, basePack, step.message, c.indexPath, c.packPath)
 			if err != nil {
-				_ = c.writeIndexAndPack(c.w.Index.Files, c.w.Pack)
 				return fmt.Errorf("couldn't commit %q: %w\nFix that and run \"packwiz commit\" again", firstLine(step.message), err)
 			}
 			made++
@@ -463,9 +591,8 @@ func (c committer) run(steps []commitStep, report func(message string)) error {
 		if step.path != "" {
 			// A file in a category: the pack doesn't change, so only the file is committed
 			if err := c.r.commitPaths(step.message, step.path); err != nil {
-				_ = c.writeIndexAndPack(c.w.Index.Files, c.w.Pack)
 				return fmt.Errorf("committed %d of %d %s, but couldn't commit %q: %w\nFix that and run \"packwiz commit\" again to commit the rest",
-					made, len(steps), plural(len(steps), "commit"), firstLine(step.message), err)
+					made, len(steps), changelog.Plural(len(steps), "commit"), firstLine(step.message), err)
 			}
 			made++
 			report(step.message)
@@ -481,15 +608,10 @@ func (c committer) run(steps []commitStep, report func(message string)) error {
 		} else {
 			delete(files, change.Path)
 		}
-		err := c.writeIndexAndPack(files, basePack)
-		if err == nil {
-			err = c.r.commitPaths(step.message, c.modPath(change.Path), c.indexPath, c.packPath)
-		}
+		err := c.writeAndCommit(files, basePack, step.message, c.modPath(change.Path), c.indexPath, c.packPath)
 		if err != nil {
-			// Leave the index and pack.toml as they should end up, not as they were for this commit
-			_ = c.writeIndexAndPack(c.w.Index.Files, c.w.Pack)
 			return fmt.Errorf("committed %d of %d %s, but couldn't commit %q: %w\nFix that and run \"packwiz commit\" again to commit the rest",
-				made, len(steps), plural(len(steps), "commit"), firstLine(step.message), err)
+				made, len(steps), changelog.Plural(len(steps), "commit"), firstLine(step.message), err)
 		}
 		made++
 		report(step.message)
@@ -516,14 +638,31 @@ func (c committer) run(steps []commitStep, report func(message string)) error {
 	message := OtherMessage
 	if err := c.r.commitPaths(message, left...); err != nil {
 		return fmt.Errorf("committed %d of %d %s, but couldn't commit %q: %w\nFix that and run \"packwiz commit\" again to commit the rest",
-			made, len(steps), plural(len(steps), "commit"), firstLine(message), err)
+			made, len(steps), changelog.Plural(len(steps), "commit"), firstLine(message), err)
 	}
 	report(message)
 	return nil
 }
 
+// writeAndCommit writes the index and pack file (see writeIndexAndPack) and commits paths, holding packFilesMu
+// throughout so an interrupt can't put the files back between the two and have git commit them as they were put back.
+func (c committer) writeAndCommit(files core.IndexFiles, pack core.Pack, message string, paths ...string) error {
+	packFilesMu.Lock()
+	defer packFilesMu.Unlock()
+	if err := c.writeIndexAndPackLocked(files, pack); err != nil {
+		return err
+	}
+	return c.r.commitPaths(message, paths...)
+}
+
 // writeIndexAndPack writes the index with the given files, and the pack file with the hash of that index.
 func (c committer) writeIndexAndPack(files core.IndexFiles, pack core.Pack) error {
+	packFilesMu.Lock()
+	defer packFilesMu.Unlock()
+	return c.writeIndexAndPackLocked(files, pack)
+}
+
+func (c committer) writeIndexAndPackLocked(files core.IndexFiles, pack core.Pack) error {
 	index := c.w.Index
 	index.Files = files
 	if err := index.Write(); err != nil {

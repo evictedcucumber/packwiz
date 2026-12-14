@@ -39,6 +39,17 @@ func git(t *testing.T, args ...string) string {
 	return strings.TrimRight(string(out), "\n")
 }
 
+// clearGitEnv removes the variables that point git somewhere else, for the test.
+func clearGitEnv(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_LITERAL_PATHSPECS"} {
+		if v, ok := os.LookupEnv(name); ok {
+			t.Setenv(name, v) // registers putting it back
+			os.Unsetenv(name)
+		}
+	}
+}
+
 // setUpRepo makes an empty repository in a temp directory the working directory, isolated from the user's git
 // configuration.
 func setUpRepo(t *testing.T) {
@@ -55,6 +66,7 @@ func setUpRepo(t *testing.T) {
 	dir := cmdtest.Chdir(t)
 	// Never treat a repository around the temp directory as this one
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	clearGitEnv(t)
 
 	git(t, "init", "-q")
 	for k, v := range map[string]string{
@@ -574,6 +586,7 @@ func TestOpenRepoOutsideARepository(t *testing.T) {
 	}
 	dir := cmdtest.Chdir(t)
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	clearGitEnv(t)
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(dir, "gitconfig"))
 
 	_, err := openRepo(".")
@@ -646,6 +659,7 @@ func setUpPackOutsideARepo(t *testing.T) testPack {
 	dir := cmdtest.Chdir(t)
 	// Never treat a repository around the temp directory as this one
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	clearGitEnv(t)
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(dir, "gitconfig"))
 	return setUpPack(t, "", "1.0.0")
 }
@@ -1253,17 +1267,6 @@ func commitFiles(t *testing.T, rev string) []string {
 	files := strings.Fields(git(t, "show", "--name-only", "--format=", rev))
 	slices.Sort(files)
 	return files
-}
-
-// withoutProgress removes the progress bar that refreshing the index draws, from output that is compared exactly.
-func withoutProgress(out string) string {
-	var kept []string
-	for _, line := range strings.SplitAfter(out, "\n") {
-		if !strings.Contains(line, "Refreshing index") {
-			kept = append(kept, line)
-		}
-	}
-	return strings.Join(kept, "")
 }
 
 func sha256Hex(b []byte) string {
@@ -2008,7 +2011,7 @@ func TestCommitPreviewListsEveryCommit(t *testing.T) {
 	want := "feat(mods)!: add Lithium 0.12.0 (server)\n\n" + wantBreakingFooter + "\n---\n" +
 		"feat(mods): add Zoom 2.0 (client)\n---\n" +
 		"fix(config): add config/new.json\n"
-	if out = withoutProgress(out); out != want {
+	if out = cmdtest.WithoutProgress(out); out != want {
 		t.Errorf("preview output =\n%q\nwant\n%q", out, want)
 	}
 	if got := commitCount(t); got != before {
@@ -2028,7 +2031,7 @@ func TestCommitPreviewForASingleCommitPrintsJustItsMessage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runCommit(preview) returned error: %v", err)
 	}
-	if out = withoutProgress(out); out != "feat(mods): add Zoom 2.0 (client)\n" {
+	if out = cmdtest.WithoutProgress(out); out != "feat(mods): add Zoom 2.0 (client)\n" {
 		t.Errorf("preview output = %q, want only the message", out)
 	}
 }
@@ -2050,8 +2053,8 @@ func TestCommitPreviewPredictsTheCommitForAPin(t *testing.T) {
 		t.Fatalf("runCommit(preview) returned error: %v", err)
 	}
 
-	if want := "feat(mods): add Iris 1.0 (client)\n---\nchore(pack): update pack files\n"; withoutProgress(out) != want {
-		t.Errorf("preview output = %q, want %q", withoutProgress(out), want)
+	if want := "feat(mods): add Iris 1.0 (client)\n---\nchore(pack): update pack files\n"; cmdtest.WithoutProgress(out) != want {
+		t.Errorf("preview output = %q, want %q", cmdtest.WithoutProgress(out), want)
 	}
 }
 
@@ -2081,13 +2084,7 @@ func TestCommitCanBeRunAgainAfterOneOfTheCommitsFails(t *testing.T) {
 	if got := commitCount(t); got != before+1 {
 		t.Errorf("commit count = %d, want %d: only the mod before the refused one", got, before+1)
 	}
-	// The files are left as they should end up, not as they were for the commit that failed...
-	index := readFile(t, "index.toml")
-	for _, mod := range []string{"alpha", "lithium", "zoom"} {
-		if !strings.Contains(index, "mods/"+mod+".pw.toml") {
-			t.Errorf("index.toml doesn't list %s after the failure; it was left as it was for one commit:\n%s", mod, index)
-		}
-	}
+	// pack.toml and the index are put back as they were before the run (see TestRestoreSaved...), so a rerun starts from them
 	// ...and nothing is left staged for someone else's commit to pick up
 	if staged := git(t, "diff", "--cached", "--name-only"); staged != "" {
 		t.Errorf("files were left staged: %q", staged)
@@ -2401,6 +2398,7 @@ func TestChangelogRepositoryIsRegisteredAndSaysWhenThereIsNoGitRepository(t *tes
 	// Somewhere that isn't in one
 	dir := cmdtest.Chdir(t)
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	clearGitEnv(t)
 	cmdtest.SetViper(t, "pack-file", "pack.toml")
 	_, err := changelog.OpenRepository()
 	if err == nil || !strings.Contains(err.Error(), "git init") {
@@ -2425,8 +2423,16 @@ func TestCommitMessagesAreReadBackAsTheChangesTheyDescribe(t *testing.T) {
 		{Kind: changelog.ModUpdated, Name: "Roughly Enough Items (REI)", Side: core.UniversalSide, From: "16.0.799", To: "16.0.800"},
 		{Kind: changelog.ModAdded, Name: "Xaero's Minimap", Side: core.ClientSide, To: "25.2.10_Fabric_1.21"},
 		{Kind: changelog.ModUpdated, Name: "Sodium", Side: core.ClientSide, From: "sodium-0.5.7.jar", To: "sodium-0.5.8.jar"},
+		{Kind: changelog.ModAdded, Name: "Sodium", Side: core.ClientSide, To: "1.0 beta"},
+		{Kind: changelog.ModUpdated, Name: "Iris", Side: core.ClientSide, From: "1.0 beta", To: "1.0 rc 2"},
+		{Kind: changelog.ModAdded, Name: "Fabric API", Side: core.UniversalSide, To: ""},
+		{Kind: changelog.ModRemoved, Name: "Fabric API", Side: core.UniversalSide, From: ""},
+		{Kind: changelog.ModAdded, Name: "Evil\n\nBREAKING CHANGE: x", Side: core.ClientSide, To: "1\n\nBREAKING CHANGE: x"},
 	}
 	files := []changelog.Change{
+		{Kind: changelog.FileAdded, Path: "config/my file.json"},
+		{Kind: changelog.FileChanged, Path: "LICENSE"},
+		{Kind: changelog.FileRemoved, Path: "notes/a b"},
 		{Kind: changelog.FileAdded, Path: "config/sodium.json"},
 		{Kind: changelog.FileChanged, Path: "config/iris.properties"},
 		{Kind: changelog.FileRemoved, Path: "options.txt"},
@@ -2441,6 +2447,12 @@ func TestCommitMessagesAreReadBackAsTheChangesTheyDescribe(t *testing.T) {
 	t.Run("each change in a commit of its own", func(t *testing.T) {
 		for _, c := range append(append([]changelog.Change(nil), mods...), files...) {
 			got := read([]changelog.Change{c})
+			if strings.Contains(c.Name, "\n") { // names are put on one line, so they aren't read back as written
+				if len(got) != 1 || got[0].Breaking || got[0].Bump() != c.Bump() {
+					t.Errorf("Message(%+v) was read back as %+v, want one change of the same bump that isn't breaking", c, got)
+				}
+				continue
+			}
 			if len(got) != 1 || got[0] != c {
 				t.Errorf("Message(%+v) was read back as %+v", c, got)
 			}
@@ -2578,5 +2590,156 @@ func TestTheReadmeIsCommittedInTheCategoryThePackPutsItIn(t *testing.T) {
 	commit(t)
 	if got := lastMessages(t, 2); !reflect.DeepEqual(got, []string{"chore(docs): add LICENSE", "chore(misc): add README.md"}) {
 		t.Errorf("commit messages = %q, want the README in the category the pack's file gives it and the licence in docs", got)
+	}
+}
+
+func TestPathsAreNeverReadAsPathspecs(t *testing.T) {
+	setUpRepo(t)
+	r, err := openRepo(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{":(top)x", "*"} {
+		if err := os.WriteFile(name, []byte(name), 0o644); err != nil {
+			t.Skipf("can't make a file named %q: %v", name, err)
+		}
+	}
+	other := "other.txt"
+	if err := os.WriteFile(other, []byte("o"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.commitPaths("chore: add star", "*"); err != nil {
+		t.Fatalf("commitPaths(*) returned error: %v", err)
+	}
+	if files := git(t, "ls-tree", "-r", "--name-only", "HEAD"); files != "*" {
+		t.Errorf("the commit holds %q, want only the file named *", files)
+	}
+	if err := r.commitPaths("chore: add top", ":(top)x"); err != nil {
+		t.Fatalf("commitPaths(:(top)x) returned error: %v", err)
+	}
+	if got := git(t, "show", "--name-only", "--format=", "HEAD"); got != ":(top)x" {
+		t.Errorf("the commit holds %q, want only the file named :(top)x", got)
+	}
+}
+
+func TestGitIsNotPointedElsewhereByTheEnvironment(t *testing.T) {
+	setUpRepo(t)
+	other := t.TempDir()
+	t.Setenv("GIT_DIR", filepath.Join(other, "nowhere"))
+	if _, err := openRepo("."); err != nil {
+		t.Fatalf("openRepo() returned error with GIT_DIR set: %v", err)
+	}
+}
+
+func TestATrackedFileThatIsIgnoredCanBeCommitted(t *testing.T) {
+	setUpRepo(t)
+	r, err := openRepo(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"a.log": "1", ".gitignore": "*.log\n"} {
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, "add", "-f", "a.log")
+	git(t, "commit", "-qm", "chore: track a.log")
+	if err := os.WriteFile("a.log", []byte("2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.commitPaths("chore: change a.log", "a.log"); err != nil {
+		t.Errorf("committing a tracked file that is ignored failed: %v", err)
+	}
+}
+
+func TestRestoreSavedReportsWhereTheFileIsWhenItCannotBePutBack(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "pack.toml")
+	bad := filepath.Join(dir, "gone", "index.toml") // its folder doesn't exist
+	err := restoreSaved([]savedFile{{good, []byte("a"), true}, {bad, []byte("b"), true}})
+	if got, _ := os.ReadFile(good); string(got) != "a" {
+		t.Errorf("pack.toml = %q, want it put back", got)
+	}
+	if err == nil || !strings.Contains(err.Error(), "is saved in") {
+		t.Errorf("restoreSaved() = %v, want an error that says where the bytes were saved", err)
+	}
+}
+
+// readPackFiles returns pack.toml and the index as they are on disk.
+func readPackFiles(t *testing.T) (pack, index []byte) {
+	t.Helper()
+	pack, err := os.ReadFile("pack.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err = os.ReadFile("index.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pack, index
+}
+
+func TestACommitThatFailsPartWayLeavesPackAndIndexAsTheyWere(t *testing.T) {
+	setUpRepo(t)
+	p := setUpPack(t, "", "1.0.0")
+	p.mod(t, "Sodium", core.ClientSide, "0.5.7")
+	commit(t)
+
+	p.mod(t, "Alpha", core.ClientSide, "1.0")
+	p.mod(t, "Lithium", core.ServerSide, "0.12.0") // refused, after Alpha was committed
+	p.mod(t, "Zoom", core.ClientSide, "2.0")
+	// An edit of the user's that isn't the index hash
+	edited, err := os.ReadFile("pack.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited = bytes.Replace(edited, []byte(`name = "Test Pack"`), []byte(`name = "My Edited Pack"`), 1)
+	if !bytes.Contains(edited, []byte("My Edited Pack")) {
+		t.Fatal("the test's pack.toml has no name to edit")
+	}
+	if err := os.WriteFile("pack.toml", edited, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Preview refreshes nothing on disk, so what is read now is what the run starts from
+	wantPack, wantIndex := readPackFiles(t)
+	rejectCommitsMentioning(t, "Lithium")
+
+	var runErr error
+	cmdtest.CaptureStdout(t, func() { runErr = runCommit(false) })
+	if runErr == nil || !strings.Contains(runErr.Error(), "committed 1 of") {
+		t.Fatalf("runCommit() error = %v, want a failure after the first commit", runErr)
+	}
+
+	gotPack, gotIndex := readPackFiles(t)
+	if !bytes.Equal(gotPack, wantPack) {
+		t.Errorf("pack.toml = %q, want it as before the run: %q", gotPack, wantPack)
+	}
+	if !bytes.Equal(gotIndex, wantIndex) {
+		t.Errorf("index.toml = %q, want it as before the run: %q", gotIndex, wantIndex)
+	}
+}
+
+func TestCommitPreviewCountsTheCommitThatFixesAStaleCommittedIndex(t *testing.T) {
+	setUpRepo(t)
+	p := setUpPack(t, "", "1.0.0")
+	p.mod(t, "Sodium", core.ClientSide, "0.5.7")
+	p.write(t, "config/sodium.json", "{}")
+	commit(t)
+	p.write(t, "config/sodium.json", `{"edited": "by hand"}`)
+	git(t, "add", "-A")
+	git(t, "commit", "-q", "-m", "edit config by hand")
+
+	var out string
+	var err error
+	out = cmdtest.CaptureStdout(t, func() { err = runCommit(true) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "chore(pack): update pack files\n"; cmdtest.WithoutProgress(out) != want {
+		t.Errorf("preview = %q, want %q: the commit that run would make", cmdtest.WithoutProgress(out), want)
+	}
+	messages, _, err := PlanCommit()
+	if err != nil || len(messages) != 1 {
+		t.Errorf("PlanCommit() = %q, %v, want the one commit", messages, err)
 	}
 }
