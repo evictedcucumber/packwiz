@@ -20,6 +20,9 @@ import (
 	"regexp"
 	"strings"
 	"sync/atomic"
+	"unicode"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Mode says when output is coloured.
@@ -188,4 +191,20 @@ func Prompt(prompt string) string {
 	}
 	b.WriteString(Bold.Sprint(question[last:]))
 	return b.String() + ending
+}
+
+// Printable makes untrusted text (a mod's name, a description, a path) safe to print or draw: it removes every escape
+// sequence (CSI, OSC, DCS and the rest), then the remaining control characters (C0, DEL and C1) and the bidi controls
+// that could make it read as something else, and turns line breaks and tabs into single spaces.
+func Printable(s string) string {
+	s = ansi.Strip(s)
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t':
+			return ' '
+		case unicode.IsControl(r), unicode.Is(unicode.Bidi_Control, r):
+			return -1
+		}
+		return r
+	}, s)
 }

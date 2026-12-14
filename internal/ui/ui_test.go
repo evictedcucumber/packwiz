@@ -39,9 +39,13 @@ func captureStdout(t *testing.T, fn func()) string {
 		b, _ := io.ReadAll(r)
 		out <- string(b)
 	}()
-	fn()
-	_ = w.Close()
-	os.Stdout = old
+	func() {
+		defer func() {
+			os.Stdout = old
+			_ = w.Close()
+		}()
+		fn()
+	}()
 	return <-out
 }
 
@@ -369,6 +373,35 @@ func TestIsCygwinPipeName(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := isCygwinPipeName(tt.name); got != tt.want {
 				t.Errorf("isCygwinPipeName(%q) = %v, want %v", tt.name, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPrintable(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"plain", "Sodium 1.0", "Sodium 1.0"},
+		{"multi-byte survives", "Café 日本語 🚀", "Café 日本語 🚀"},
+		{"SGR", "\x1b[31mred\x1b[0m", "red"},
+		{"CSI clear screen", "a\x1b[2Jb", "ab"},
+		{"OSC 52 with BEL", "a\x1b]52;c;ZXZpbA==\x07b", "ab"},
+		{"OSC 52 with ST", "a\x1b]52;c;ZXZpbA==\x1b\\b", "ab"},
+		{"DCS", "a\x1bP1$rx\x1b\\b", "ab"},
+		{"ESC with a final byte is a two-byte sequence", "a\x1bb", "a"},
+		{"ESC before a space", "a\x1b b", "a"},
+		{"trailing ESC", "a\x1b", "a"},
+		{"C1 CSI", "a\u009bb", "ab"},
+		{"C0 and DEL", "a\x00\x07\x08\x7fb", "ab"},
+		{"bidi override", "evil\u202egpj.jar", "evilgpj.jar"},
+		{"bidi isolate and mark", "a\u2066b\u2069\u200fc", "abc"},
+		{"emoji joiner survives", "👩\u200d💻", "👩\u200d💻"},
+		{"line breaks and tabs", "a\nb\r\nc\td", "a b  c d"},
+		{"empty", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Printable(tt.in); got != tt.want {
+				t.Errorf("Printable(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
 	}
