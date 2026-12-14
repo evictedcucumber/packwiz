@@ -5,16 +5,15 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/evictedcucumber/packwiz/internal/cmdtest"
 	"github.com/evictedcucumber/packwiz/internal/ui"
 )
 
 func TestSayPrintsALineInTheStyleOfItsLevel(t *testing.T) {
-	cmdtest.SetColor(t, ui.Always)
+	setColor(t, ui.Always)
 	for level, style := range map[Level]ui.Style{
 		Muted: ui.Muted, Info: ui.Info, Warning: ui.Warning, Error: ui.Error, Success: ui.Success,
 	} {
-		out := cmdtest.CaptureStdout(t, func() { Say(level, "%d things in %s", 3, "order") })
+		out := captureStdout(t, func() { Say(level, "%d things in %s", 3, "order") })
 		if want := style.Sprint("3 things in order") + "\n"; out != want {
 			t.Errorf("level %d printed %q, want %q", level, out, want)
 		}
@@ -22,17 +21,17 @@ func TestSayPrintsALineInTheStyleOfItsLevel(t *testing.T) {
 }
 
 func TestSayPrintsPlainTextWhenColourIsOff(t *testing.T) {
-	cmdtest.SetColor(t, ui.Never)
-	out := cmdtest.CaptureStdout(t, func() { Warnf("careful with %s", ui.Bold.Sprint("that")) })
+	setColor(t, ui.Never)
+	out := captureStdout(t, func() { Warnf("careful with %s", ui.Bold.Sprint("that")) })
 	if out != "careful with that\n" {
 		t.Errorf("printed %q, want the text as it is, without any styling", out)
 	}
 }
 
 func TestCollectReturnsWhatWasSaidInsteadOfPrintingIt(t *testing.T) {
-	cmdtest.SetColor(t, ui.Always)
+	setColor(t, ui.Always)
 	var notices []Notice
-	out := cmdtest.CaptureStdout(t, func() {
+	out := captureStdout(t, func() {
 		notices = Collect(func() {
 			Infof("one %s", ui.Bold.Sprint("bold"))
 			Warnf("two")
@@ -109,5 +108,32 @@ func TestSayingFromSeveralGoroutinesWhileCollectingIsSafe(t *testing.T) {
 	})
 	if len(notices) != 20 {
 		t.Errorf("collected %d notices, want all 20", len(notices))
+	}
+}
+
+// Overlapping collections on two goroutines must each end, in any order, leaving nothing installed.
+func TestOverlappingCollectsLeaveNoCollectorBehind(t *testing.T) {
+	for range 50 {
+		var wg sync.WaitGroup
+		started := make(chan struct{}, 2)
+		release := make(chan struct{})
+		for range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				Collect(func() {
+					started <- struct{}{}
+					<-release
+					Infof("x")
+				})
+			}()
+		}
+		<-started
+		<-started
+		close(release)
+		wg.Wait()
+		if Collecting() {
+			t.Fatal("Collecting() is true after every Collect returned")
+		}
 	}
 }

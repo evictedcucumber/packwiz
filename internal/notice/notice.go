@@ -5,8 +5,8 @@ package notice
 
 import (
 	"fmt"
+	"slices"
 	"sync"
-	"sync/atomic"
 
 	"github.com/evictedcucumber/packwiz/internal/ui"
 )
@@ -55,15 +55,37 @@ type collector struct {
 	notices []Notice
 }
 
-// current is the collector that notices go to, or nil if they are printed.
-var current atomic.Pointer[collector]
+var (
+	// active is the stack of running Collects, the innermost (or latest started) last: it is what notices go to.
+	active   []*collector
+	activeMu sync.Mutex
+)
 
-// Collect runs work and returns what it said instead of printing it. Not reentrant; a notice said concurrently
-// elsewhere is collected too.
+func top() *collector {
+	activeMu.Lock()
+	defer activeMu.Unlock()
+	if len(active) == 0 {
+		return nil
+	}
+	return active[len(active)-1]
+}
+
+// Collect runs work and returns what it said instead of printing it. It can be nested: the inner call gets what is
+// said inside it, and the outer one what is said around it. Calls on different goroutines may overlap, and each ends
+// cleanly whatever the order, but notices go to the latest started one that is still running, so overlapping
+// collections can take each other's notices; a notice said concurrently elsewhere is collected too.
 func Collect(work func()) []Notice {
 	c := &collector{}
-	previous := current.Swap(c)
-	defer current.Store(previous)
+	activeMu.Lock()
+	active = append(active, c)
+	activeMu.Unlock()
+	defer func() {
+		activeMu.Lock()
+		defer activeMu.Unlock()
+		if i := slices.Index(active, c); i >= 0 {
+			active = slices.Delete(active, i, i+1)
+		}
+	}()
 	work()
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -72,13 +94,13 @@ func Collect(work func()) []Notice {
 
 // Collecting reports whether notices are being collected (the terminal isn't the work's to draw on), so work can skip
 // progress bars.
-func Collecting() bool { return current.Load() != nil }
+func Collecting() bool { return top() != nil }
 
 // Say says something at a level: it is printed, as a line of its own, or collected if that is what is being asked for.
 // The text may have styling in it, to put emphasis on a part of it.
 func Say(level Level, format string, args ...any) {
 	text := fmt.Sprintf(format, args...)
-	if c := current.Load(); c != nil {
+	if c := top(); c != nil {
 		c.mu.Lock()
 		c.notices = append(c.notices, Notice{Level: level, Text: ui.Strip(text)})
 		c.mu.Unlock()
