@@ -91,7 +91,7 @@ func serveModrinth(t *testing.T, projects []mrProject, installed map[string]stri
 			versions = append(versions, map[string]any{
 				"id": p.versionID(), "project_id": p.id, "version_number": p.number, "version_type": "release",
 				"date_published": "2024-01-01T00:00:00Z", "dependencies": p.dependencies(),
-				"files": []map[string]any{{"url": "https://cdn.modrinth.com/data/" + p.id + "/" + p.file, "filename": p.file, "primary": true, "hashes": map[string]string{"sha512": "hash-" + p.id}}},
+				"files": []map[string]any{{"url": "https://cdn.modrinth.com/data/" + p.id + "/" + p.file, "filename": p.file, "primary": true, "hashes": map[string]string{"sha512": strings.Repeat("ab", 64)}}},
 			})
 		}
 		httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/project/`+p.id+`/version`, httpmock.NewJsonResponderOrPanic(200, versions))

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/evictedcucumber/packwiz/changelog"
 	"github.com/evictedcucumber/packwiz/cmd"
 	"github.com/evictedcucumber/packwiz/cmdshared"
 	"github.com/evictedcucumber/packwiz/core"
@@ -113,7 +114,7 @@ func runFix(pack core.Pack, index core.Index) (*validation, error) {
 	plan := planFixes(pack, index, v)
 	if plan.empty() {
 		for _, skipped := range plan.skipped {
-			ui.Warning.Println(skipped)
+			ui.Warning.Println(ui.Printable(skipped))
 		}
 		if len(v.subjects) > 0 {
 			ui.Info.Println("Nothing that was found can be fixed automatically.")
@@ -129,7 +130,7 @@ func runFix(pack core.Pack, index core.Index) (*validation, error) {
 
 	changed, err := plan.apply(&pack, &index)
 	if changed > 0 {
-		ui.Success.Printf("Changed %d %s.\n", changed, plural(changed, "file"))
+		ui.Success.Printf("Changed %d %s.\n", changed, changelog.Plural(changed, "file"))
 		fmt.Println()
 	}
 	if err != nil {
@@ -237,7 +238,7 @@ func planFixes(pack core.Pack, index core.Index, v *validation) *fixPlan {
 
 // requirerOf is the first of mods that requires the project mod is of
 func requirerOf(mod *core.Mod, mods []*core.Mod) *core.Mod {
-	id := projectIDOf(mod)
+	id := ProjectID(mod)
 	for _, other := range mods {
 		if other == mod {
 			continue
@@ -275,7 +276,7 @@ func (p *fixPlan) dependenciesToAdd(pack core.Pack, index core.Index, v *validat
 
 	var added []*core.Mod
 	for _, d := range found {
-		mod, err := newFileMeta(d.projectInfo, d.versionInfo, d.fileInfo, pack, "", true)
+		mod, err := newFileMeta(d.projectInfo, d.versionInfo, d.fileInfo, pack, &index, "", true)
 		if err != nil {
 			p.skipped = append(p.skipped, fmt.Sprintf("Couldn't add %s: %v", *d.projectInfo.Title, err))
 			continue
@@ -306,7 +307,7 @@ func (p *fixPlan) planVersions(v *validation, changeOf func(path, name string) *
 
 	versions, err := mrUpdater{}.ResolveVersions(mods)
 	if err != nil {
-		p.skipped = append(p.skipped, fmt.Sprintf("Couldn't look up the versions of %d %s: %v", len(mods), plural(len(mods), "mod"), err))
+		p.skipped = append(p.skipped, fmt.Sprintf("Couldn't look up the versions of %d %s: %v", len(mods), changelog.Plural(len(mods), "mod"), err))
 		return
 	}
 	for i, version := range versions {
@@ -320,13 +321,13 @@ func (p *fixPlan) planVersions(v *validation, changeOf func(path, name string) *
 func (c *fileChange) describe() []string {
 	var lines []string
 	if c.create != nil {
-		what := c.create.FileName
+		what := ui.Printable(c.create.FileName)
 		if c.create.Version != "" {
-			what = fmt.Sprintf("version %s (%s)", c.create.Version, c.create.FileName)
+			what = fmt.Sprintf("version %s (%s)", ui.Printable(c.create.Version), ui.Printable(c.create.FileName))
 		}
 		line := "add: " + what
 		if c.requiredBy != "" {
-			line += fmt.Sprintf(", which %q requires", c.requiredBy)
+			line += fmt.Sprintf(", which %q requires", ui.Printable(c.requiredBy))
 		}
 		lines = append(lines, line)
 	}
@@ -337,7 +338,7 @@ func (c *fileChange) describe() []string {
 		}
 		line := "side: " + ui.Transition(from, c.side.to)
 		if c.side.neededBy != "" {
-			line += fmt.Sprintf(", as %q needs it on the client", c.side.neededBy)
+			line += fmt.Sprintf(", as %q needs it on the client", ui.Printable(c.side.neededBy))
 		} else {
 			line += ", which is what a mod with no side is treated as having"
 		}
@@ -350,7 +351,7 @@ func (c *fileChange) describe() []string {
 		lines = append(lines, "config-files: added, empty")
 	}
 	for _, entry := range c.removeConfigFiles {
-		lines = append(lines, fmt.Sprintf("config-files: remove %s, which matches no file in the pack", entry))
+		lines = append(lines, fmt.Sprintf("config-files: remove %s, which matches no file in the pack", ui.Printable(entry)))
 	}
 	return lines
 }
@@ -358,11 +359,11 @@ func (c *fileChange) describe() []string {
 // print shows the changes, by file, and what couldn't be planned
 func (p *fixPlan) print() {
 	for _, skipped := range p.skipped {
-		ui.Warning.Println(skipped)
+		ui.Warning.Println(ui.Printable(skipped))
 	}
 	ui.Bold.Println("Changes to make:")
 	for _, c := range p.changes {
-		fmt.Println(ui.Bold.Sprint(c.name) + " " + ui.Muted.Sprintf("(%s)", c.path) + ":")
+		fmt.Println(ui.Bold.Sprint(ui.Printable(c.name)) + " " + ui.Muted.Sprintf("(%s)", ui.Printable(c.path)) + ":")
 		for _, line := range c.describe() {
 			fmt.Println("  " + line)
 		}
@@ -371,7 +372,7 @@ func (p *fixPlan) print() {
 		fmt.Println(ui.Bold.Sprint("pack.toml") + ":")
 		for _, c := range p.packChanges {
 			for _, entry := range c.remove {
-				fmt.Printf("  config-files: remove %s from %s, which matches no file in the pack\n", entry, c.name)
+				fmt.Printf("  config-files: remove %s from %s, which matches no file in the pack\n", ui.Printable(entry), ui.Printable(c.name))
 			}
 		}
 	}
@@ -384,9 +385,20 @@ func (p *fixPlan) print() {
 func (p *fixPlan) apply(pack *core.Pack, index *core.Index) (int, error) {
 	var errs []error
 	changed := 0
+	// The pack may have changed since this was planned, so what was planned from is checked again, file by file
+	installed := getInstalledProjectIDs(index)
 	for _, c := range p.changes {
 		mod := c.create
-		if mod == nil {
+		if mod != nil {
+			if slices.Contains(installed, ProjectID(mod)) {
+				errs = append(errs, fmt.Errorf("didn't add %s: the pack has the project already", c.path))
+				continue
+			}
+			if _, err := os.Stat(mod.GetFilePath()); err == nil {
+				errs = append(errs, fmt.Errorf("didn't add %s: there is a file there already", c.path))
+				continue
+			}
+		} else {
 			loaded, err := core.LoadMod(index.ResolveIndexPath(c.path))
 			if err != nil {
 				errs = append(errs, fmt.Errorf("failed to read %s: %w", c.path, err))
@@ -394,6 +406,10 @@ func (p *fixPlan) apply(pack *core.Pack, index *core.Index) (int, error) {
 			}
 			mod = &loaded
 			if c.side != nil {
+				if mod.Side != c.side.from {
+					errs = append(errs, fmt.Errorf("didn't change %s: its side is now %q, not %q as planned from", c.path, mod.Side, c.side.from))
+					continue
+				}
 				mod.Side = c.side.to
 			}
 			if c.version != "" && mod.Version == "" {

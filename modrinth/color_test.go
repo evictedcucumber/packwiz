@@ -86,7 +86,7 @@ func addModWithDependencies(t *testing.T, pack core.Pack, index *core.Index, dep
 	for id, depType := range deps {
 		version.Dependencies = append(version.Dependencies, &modrinthApi.Dependency{ProjectID: strPtr(id), DependencyType: strPtr(depType)})
 	}
-	if err := createFileMeta(project, version, file, pack, index, "", false); err != nil {
+	if _, err := createFileMeta(project, version, file, pack, index, "", false); err != nil {
 		t.Fatalf("createFileMeta() returned error: %v", err)
 	}
 	if err := index.Write(); err != nil {
@@ -119,7 +119,7 @@ func TestDepsShowsHowMuchWhatIsMissingMatters(t *testing.T) {
 		"a required dependency":           "  [required] Req Mod (" + ui.Error.Sprint("missing") + ")",
 		"an optional dependency":          "  " + ui.Muted.Sprint("[optional]") + " Opt Mod (" + ui.Warning.Sprint("missing") + ")",
 		"an incompatible mod":             "  " + ui.Error.Sprint("[incompatible]") + " Bad Mod (" + ui.Warning.Sprint("missing") + ")",
-		"the mods that are missing count": ui.Warning.Sprint("1 required dependencies are missing from the pack. Use 'packwiz mr add' to install them."),
+		"the mods that are missing count": ui.Warning.Sprint("1 required dependency is missing from the pack. Use 'packwiz mr add' to install them."),
 	} {
 		if !strings.Contains(coloured, want) {
 			t.Errorf("%s: report missing %q:\n%q", name, want, coloured)

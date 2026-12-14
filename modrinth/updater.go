@@ -1,11 +1,15 @@
 package modrinth
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
+	"github.com/BurntSushi/toml"
 	"github.com/evictedcucumber/packwiz/core"
+	"github.com/evictedcucumber/packwiz/internal/ui"
 	modrinthApi "github.com/evictedcucumber/packwiz/modrinth/api"
 	"github.com/go-viper/mapstructure/v2"
 )
@@ -63,7 +67,11 @@ func (u mrUpdater) CheckUpdate(mods []*core.Mod, pack core.Pack) ([]core.UpdateC
 
 		newVersion, err := getLatestVersion(data.ProjectID, mod.Name, pack, data.ReleaseType, acceptFabric)
 		if err != nil {
-			results[i] = core.UpdateCheck{Error: fmt.Errorf("failed to get latest version: %v", err)}
+			results[i] = core.UpdateCheck{Error: fmt.Errorf("failed to get latest version: %w", err)}
+			continue
+		}
+		if err := checkVersion(newVersion); err != nil {
+			results[i] = core.UpdateCheck{Error: fmt.Errorf("failed to get latest version: %w", err)}
 			continue
 		}
 
@@ -72,22 +80,15 @@ func (u mrUpdater) CheckUpdate(mods []*core.Mod, pack core.Pack) ([]core.UpdateC
 			continue
 		}
 
-		if len(newVersion.Files) == 0 {
-			results[i] = core.UpdateCheck{Error: errors.New("new version doesn't have any files")}
+		newFile := chooseFile(newVersion, "")
+		if err := checkFile(newFile); err != nil {
+			results[i] = core.UpdateCheck{Error: err}
 			continue
-		}
-
-		newFilename := newVersion.Files[0].Filename
-		// Prefer the primary file
-		for _, v := range newVersion.Files {
-			if isPrimary(v) {
-				newFilename = v.Filename
-			}
 		}
 
 		results[i] = core.UpdateCheck{
 			UpdateAvailable: true,
-			UpdateString:    mod.FileName + " -> " + *newFilename,
+			UpdateString:    ui.Printable(mod.FileName + " -> " + *newFile.Filename),
 			CachedState:     cachedStateStore{data.ProjectID, newVersion},
 		}
 	}
@@ -97,16 +98,12 @@ func (u mrUpdater) CheckUpdate(mods []*core.Mod, pack core.Pack) ([]core.UpdateC
 
 func (u mrUpdater) DoUpdate(mods []*core.Mod, cachedState []interface{}) error {
 	for i, mod := range mods {
-		modState := cachedState[i].(cachedStateStore)
-		var version = modState.Version
-
-		var file = version.Files[0]
-		// Prefer the primary file
-		for _, v := range version.Files {
-			if isPrimary(v) {
-				file = v
-			}
+		modState, ok := cachedState[i].(cachedStateStore)
+		if !ok || checkVersion(modState.Version) != nil {
+			return errors.New("the update of " + mod.Name + " has no version to update to")
 		}
+		version := modState.Version
+		file := chooseFile(version, "")
 
 		if err := applyVersion(mod, version, file); err != nil {
 			return err
@@ -119,21 +116,56 @@ func (u mrUpdater) DoUpdate(mods []*core.Mod, cachedState []interface{}) error {
 // applyVersion points a mod at file, one of the files of version, recording where to download it from and which
 // version it is. The rest of the mod (its name, side, pin, and so on) is left as it was.
 func applyVersion(mod *core.Mod, version *modrinthApi.Version, file *modrinthApi.File) error {
+	if err := checkVersion(version); err != nil {
+		return err
+	}
+	if err := checkFile(file); err != nil {
+		return err
+	}
 	algorithm, hash := getBestHash(file)
 	if algorithm == "" {
 		return errors.New("file for project " + mod.Name + " doesn't have a valid hash")
 	}
 
-	mod.FileName = *file.Filename
+	// Work on a copy, so a failure leaves the mod, which a screen may be showing, as it was
+	updated := *mod
+	updated.FileName = *file.Filename
 	// Overwrite rather than keep the old value, so a version without a number doesn't leave a stale one behind
-	mod.Version = versionNumberOf(version)
-	mod.Download = core.ModDownload{
+	updated.Version = versionNumberOf(version)
+	updated.Download = core.ModDownload{
 		URL:        *file.URL,
 		HashFormat: algorithm,
 		Hash:       hash,
 	}
-	mod.Update["modrinth"]["version"] = version.ID
-	mod.Dependencies = buildDependencyList(version)
+	updated.Update = make(map[string]map[string]interface{}, len(mod.Update))
+	for source, data := range mod.Update {
+		updated.Update[source] = maps.Clone(data)
+	}
+	if updated.Update["modrinth"] == nil {
+		updated.Update["modrinth"] = make(map[string]interface{})
+	}
+	updated.Update["modrinth"]["version"] = *version.ID
+	updated.Dependencies = buildDependencyList(version)
+	if err := reparseUpdateData(&updated); err != nil {
+		return err
+	}
+	*mod = updated
+	return nil
+}
+
+// reparseUpdateData makes the update data that core parsed when the mod was read (which only core can set) agree with
+// mod.Update, by writing the mod out and reading it back in memory.
+func reparseUpdateData(mod *core.Mod) error {
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(*mod); err != nil {
+		return err
+	}
+	parsed, err := core.DecodeMod(buf.Bytes())
+	if err != nil {
+		return err
+	}
+	parsed.SetMetaPath(mod.GetFilePath())
+	*mod = parsed
 	return nil
 }
 

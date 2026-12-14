@@ -12,6 +12,7 @@ import (
 	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/internal/notice"
 	"github.com/evictedcucumber/packwiz/internal/ui"
+	modrinthApi "github.com/evictedcucumber/packwiz/modrinth/api"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -91,14 +92,29 @@ func scanDependencies(pack core.Pack, index core.Index, refresh bool) (*dependen
 		scan.installed[fabricAPIProjectID] = scan.installed[forgifiedFabricAPIProjectID]
 	}
 
+	var lookups []*core.Mod
+	var versionIDs []string
 	for _, mod := range scan.mods {
 		if len(mod.Dependencies) > 0 && !refresh {
 			continue
 		}
 		data, _ := mod.GetParsedUpdateData("modrinth")
-		updateData := data.(mrUpdateData)
-		version, err := mrDefaultClient.Versions.Get(updateData.InstalledVersion)
-		if err != nil {
+		lookups = append(lookups, mod)
+		versionIDs = append(versionIDs, data.(mrUpdateData).InstalledVersion)
+	}
+	versions, err := getVersions(slices.DeleteFunc(slices.Clone(versionIDs), func(id string) bool { return id == "" }))
+	if err != nil {
+		notice.Warnf("Warning: failed to fetch dependency data: %v", err)
+	}
+	byID := make(map[string]*modrinthApi.Version, len(versions))
+	for _, v := range versions {
+		if v != nil && v.ID != nil {
+			byID[*v.ID] = v
+		}
+	}
+	for i, mod := range lookups {
+		version, ok := byID[versionIDs[i]]
+		if !ok {
 			scan.failed = append(scan.failed, mod.Name)
 			continue
 		}
@@ -154,7 +170,7 @@ func (s *dependencyScan) report() *DependencyReport {
 
 	depNames := make(map[string]string)
 	if len(unresolvedIDs) > 0 {
-		projects, err := mrDefaultClient.Projects.GetMultiple(unresolvedIDs)
+		projects, err := getProjects(unresolvedIDs)
 		if err != nil {
 			notice.Warnf("Warning: failed to resolve dependency project names: %v", err)
 		} else {
@@ -167,7 +183,7 @@ func (s *dependencyScan) report() *DependencyReport {
 	}
 
 	mods := slices.Clone(s.mods)
-	sort.Slice(mods, func(i, j int) bool {
+	sort.SliceStable(mods, func(i, j int) bool {
 		return strings.ToLower(mods[i].Name) < strings.ToLower(mods[j].Name)
 	})
 
@@ -220,7 +236,8 @@ func Dependencies(pack core.Pack, index core.Index, refresh bool) (*DependencyRe
 	return report, nil
 }
 
-// Save writes the looked-up dependencies into the pack so they needn't be looked up again, and returns what couldn't be saved.
+// Save writes the looked-up dependencies into the pack so they needn't be looked up again, and returns what couldn't be
+// saved. It reads the pack again.
 func (r *DependencyReport) Save() (failures []error, err error) {
 	if r.scan == nil || len(r.scan.fetched) == 0 {
 		return nil, nil
@@ -260,7 +277,7 @@ var depsCmd = &cobra.Command{
 		}
 
 		for _, name := range scan.failed {
-			ui.Warning.Printf("Warning: failed to fetch dependency data for %q\n", name)
+			ui.Warning.Printf("Warning: failed to fetch dependency data for %q\n", ui.Printable(name))
 		}
 
 		if len(scan.fetched) > 0 {
@@ -280,9 +297,12 @@ var depsCmd = &cobra.Command{
 
 		report := scan.report()
 		for _, group := range report.Groups {
-			ui.Bold.Println(group.Mod + ":")
+			ui.Bold.Println(ui.Printable(group.Mod) + ":")
 			for _, dep := range group.Dependencies {
 				status := ui.Success.Sprint("already in pack")
+				if dep.InPack && dep.Kind == "incompatible" {
+					status = ui.Warning.Sprint("already in pack")
+				}
 				if !dep.InPack {
 					missing := ui.Warning
 					if dep.Kind == "required" {
@@ -290,12 +310,16 @@ var depsCmd = &cobra.Command{
 					}
 					status = missing.Sprint("missing")
 				}
-				fmt.Printf("  %s %s (%s)\n", styleDependencyType(dep.Kind), dep.Name, status)
+				fmt.Printf("  %s %s (%s)\n", styleDependencyType(ui.Printable(dep.Kind)), ui.Printable(dep.Name), status)
 			}
 		}
 
 		if report.MissingRequired > 0 {
-			ui.Warning.Printf("\n%d required dependencies are missing from the pack. Use 'packwiz mr add' to install them.\n", report.MissingRequired)
+			missing := fmt.Sprintf("%d required dependencies are", report.MissingRequired)
+			if report.MissingRequired == 1 {
+				missing = "1 required dependency is"
+			}
+			ui.Warning.Printf("\n%s missing from the pack. Use 'packwiz mr add' to install them.\n", missing)
 		} else {
 			ui.Success.Println("\nAll required dependencies are already added to the pack!")
 		}

@@ -61,7 +61,7 @@ func addTestProject(t *testing.T, pack core.Pack, index *core.Index, id, slug, t
 		Hashes: map[string]string{"sha512": "hash-" + id},
 	}
 	version.Files = []*modrinthApi.File{file}
-	if err := createFileMeta(project, version, file, pack, index, "", false); err != nil {
+	if _, err := createFileMeta(project, version, file, pack, index, "", false); err != nil {
 		t.Fatalf("createFileMeta() returned error: %v", err)
 	}
 }
@@ -479,7 +479,7 @@ func TestCheckUpdateOfAFabricModWithoutConnector(t *testing.T) {
 func runDeps(t *testing.T) string {
 	t.Helper()
 	httpmock.Activate(t)
-	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/version/v-`, httpmock.NewStringResponder(200, `{"id":"v","dependencies":[]}`))
+	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/versions`, httpmock.NewStringResponder(200, `[]`))
 	cmdtest.SetStdin(t, "n\n")
 	return cmdtest.CaptureStdout(t, func() { depsCmd.Run(depsCmd, nil) })
 }
@@ -489,7 +489,7 @@ func addFabricModNeedingFabricAPI(t *testing.T, pack core.Pack, index *core.Inde
 	t.Helper()
 	project, _, file := testProjectAndFile()
 	version := requiring(loaderVersion("p1", "v1", "1.0.0", "fabric"), fabricAPIProjectID)
-	if err := createFileMeta(project, version, file, pack, index, "", false); err != nil {
+	if _, err := createFileMeta(project, version, file, pack, index, "", false); err != nil {
 		t.Fatalf("createFileMeta() returned error: %v", err)
 	}
 	if err := index.Write(); err != nil {
@@ -530,7 +530,7 @@ func TestDepsReportsFabricAPIMissingWithoutForgifiedFabricAPI(t *testing.T) {
 	if want := "[required] Fabric API (missing)"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
 	}
-	if !strings.Contains(out, "1 required dependencies are missing") {
+	if !strings.Contains(out, "1 required dependency is missing") {
 		t.Errorf("output = %q, want the missing dependency counted", out)
 	}
 }

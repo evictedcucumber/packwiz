@@ -14,7 +14,7 @@ func TestGetInstalledProjectIDs(t *testing.T) {
 	pack, index := setupPackFixture(t)
 	project, version, file := testProjectAndFile()
 
-	if err := createFileMeta(project, version, file, pack, &index, "", false); err != nil {
+	if _, err := createFileMeta(project, version, file, pack, &index, "", false); err != nil {
 		t.Fatalf("createFileMeta() returned error: %v", err)
 	}
 
@@ -35,7 +35,7 @@ func TestGetInstalledProjectIDsEmptyIndex(t *testing.T) {
 func TestFindInstalledMod(t *testing.T) {
 	pack, index := setupPackFixture(t)
 	project, version, file := testProjectAndFile()
-	if err := createFileMeta(project, version, file, pack, &index, "", false); err != nil {
+	if _, err := createFileMeta(project, version, file, pack, &index, "", false); err != nil {
 		t.Fatalf("createFileMeta() returned error: %v", err)
 	}
 
@@ -69,7 +69,7 @@ func TestFindInstalledModEmptyIndex(t *testing.T) {
 func TestFindInstalledModUnreadableMod(t *testing.T) {
 	pack, index := setupPackFixture(t)
 	project, version, file := testProjectAndFile()
-	if err := createFileMeta(project, version, file, pack, &index, "", false); err != nil {
+	if _, err := createFileMeta(project, version, file, pack, &index, "", false); err != nil {
 		t.Fatalf("createFileMeta() returned error: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join("mods", "test-project"+core.MetaExtension), []byte("not = [toml"), 0644); err != nil {

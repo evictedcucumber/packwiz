@@ -1,14 +1,15 @@
 package modrinth
 
 import (
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/evictedcucumber/packwiz/changelog"
 	"github.com/evictedcucumber/packwiz/cmd"
 	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/internal/ui"
@@ -23,7 +24,9 @@ var validateCmd = &cobra.Command{
 
   - every mod's metadata file can be read and has what it needs: a file name, a download and its hash, and the Modrinth
     project and version it came from (a missing name, side or recorded version only warns)
-  - no two mods are the same Modrinth project, or install to the same file
+  - a mod's download is over https from a host Modrinth allows in a pack (see 'packwiz modrinth export --help'), or it warns
+  - a sha1, sha256 or sha512 hash is hexadecimal and the right length for its format
+  - no two mods are the same Modrinth project, or install to the same file (ignoring case)
   - every required dependency is in the pack, and nothing in it is incompatible with something else
   - every mod that a mod on the client requires is on the client too (see 'packwiz modrinth add')
   - pack.toml has a Minecraft version, a NeoForge version and a version for the pack
@@ -201,6 +204,14 @@ func (v *validation) readMods(index core.Index) []entry {
 	return entries
 }
 
+// hexHashLengths is how many hexadecimal characters a hash of each format has.
+var hexHashLengths = map[string]int{"sha1": 40, "sha256": 64, "sha512": 128}
+
+func isHex(s string, length int) bool {
+	_, err := hex.DecodeString(s)
+	return err == nil && len(s) == length
+}
+
 func (v *validation) checkMod(e entry) {
 	mod := e.mod
 
@@ -209,8 +220,6 @@ func (v *validation) checkMod(e entry) {
 	}
 	if mod.FileName == "" {
 		v.errorf(e, "has no file name")
-	} else if !filepath.IsLocal(filepath.FromSlash(mod.FileName)) {
-		v.errorf(e, "file name %q would put the mod outside the folder its metadata is in", mod.FileName)
 	}
 
 	switch mod.Download.Mode {
@@ -219,6 +228,10 @@ func (v *validation) checkMod(e entry) {
 			v.errorf(e, "has no download URL")
 		} else if u, err := url.Parse(mod.Download.URL); err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 			v.errorf(e, "download URL %q isn't a web address", mod.Download.URL)
+		} else if !slices.Contains(whitelistedHosts, strings.ToLower(u.Hostname())) {
+			v.warnf(e, "downloads from %q, which isn't one of %s", u.Hostname(), strings.Join(whitelistedHosts, ", "))
+		} else if u.Scheme != "https" {
+			v.warnf(e, "downloads over http, not https")
 		}
 	default:
 		v.errorf(e, "download mode %q isn't supported, only %q is", mod.Download.Mode, core.ModeURL)
@@ -230,6 +243,8 @@ func (v *validation) checkMod(e entry) {
 	}
 	if mod.Download.Hash == "" {
 		v.errorf(e, "has no hash")
+	} else if size, ok := hexHashLengths[mod.Download.HashFormat]; ok && !isHex(mod.Download.Hash, size) {
+		v.errorf(e, "hash isn't %d hexadecimal characters, as %s is", size, mod.Download.HashFormat)
 	}
 
 	switch mod.Side {
@@ -270,7 +285,8 @@ func (v *validation) checkDuplicates(entries []entry) {
 		if e.mod.FileName == "" {
 			continue
 		}
-		dest := e.mod.GetDestFilePath()
+		// Case-insensitive, as a file system may be
+		dest := strings.ToLower(e.mod.GetDestFilePath())
 		if first, exists := files[dest]; exists {
 			v.errorf(e, "installs to the same file as %s", first.path)
 		} else {
@@ -282,7 +298,7 @@ func (v *validation) checkDuplicates(entries []entry) {
 func (v *validation) checkDependencies(pack core.Pack, entries []entry) {
 	var managed []entry
 	for _, e := range entries {
-		if projectIDOf(e.mod) != "" {
+		if ProjectID(e.mod) != "" {
 			managed = append(managed, e)
 		}
 	}
@@ -386,7 +402,7 @@ func (v *validation) checkConfigFiles(pack core.Pack, index core.Index, entries 
 func installedProjects(pack core.Pack, entries []entry) map[string]string {
 	installed := make(map[string]string)
 	for _, e := range entries {
-		if id := projectIDOf(e.mod); id != "" {
+		if id := ProjectID(e.mod); id != "" {
 			installed[id] = e.name
 		}
 	}
@@ -445,7 +461,7 @@ func (v *validation) lookUpDependencies(entries []entry) {
 			reason = fmt.Sprintf(" (%v)", lookupErr)
 		}
 		v.warnf(packEntry, "dependencies not checked for %d %s, which couldn't be looked up on Modrinth%s: %s",
-			len(unchecked), plural(len(unchecked), "mod"), reason, listNames(unchecked, 5))
+			len(unchecked), changelog.Plural(len(unchecked), "mod"), reason, listNames(unchecked, 5))
 	}
 }
 
@@ -459,8 +475,7 @@ func listNames(names []string, limit int) string {
 // projectNames finds the names of Modrinth projects, for showing instead of their IDs. A project it can't find the name
 // of is shown by its ID.
 func projectNames(ids []string) map[string]string {
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
+	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
 	names := make(map[string]string, len(ids))
 	for _, id := range ids {
 		names[id] = id
@@ -468,7 +483,7 @@ func projectNames(ids []string) map[string]string {
 	if len(ids) == 0 {
 		return names
 	}
-	if projects, err := mrDefaultClient.Projects.GetMultiple(ids); err == nil {
+	if projects, err := getProjects(ids); err == nil {
 		for _, p := range projects {
 			if p.ID != nil && p.Title != nil {
 				names[*p.ID] = *p.Title
@@ -481,9 +496,9 @@ func projectNames(ids []string) map[string]string {
 func (v *validation) print() {
 	for _, path := range slices.Sorted(maps.Keys(v.subjects)) {
 		s := v.subjects[path]
-		heading := ui.Bold.Sprint(s.name)
+		heading := ui.Bold.Sprint(ui.Printable(s.name))
 		if s.path != "" && s.path != s.name {
-			heading += " " + ui.Muted.Sprintf("(%s)", s.path)
+			heading += " " + ui.Muted.Sprintf("(%s)", ui.Printable(s.path))
 		}
 		fmt.Println(heading + ":")
 
@@ -493,9 +508,9 @@ func (v *validation) print() {
 					continue
 				}
 				if sev == severityError {
-					ui.Error.Printf("  error: %s\n", p.message)
+					ui.Error.Printf("  error: %s\n", ui.Printable(p.message))
 				} else {
-					ui.Warning.Printf("  warning: %s\n", p.message)
+					ui.Warning.Printf("  warning: %s\n", ui.Printable(p.message))
 				}
 			}
 		}
@@ -505,9 +520,9 @@ func (v *validation) print() {
 	errs, warns := v.errors(), v.warnings()
 	switch {
 	case errs > 0:
-		ui.Error.Printf("Found %d %s and %d %s in %d %s.\n", errs, plural(errs, "error"), warns, plural(warns, "warning"), v.mods, plural(v.mods, "mod"))
+		ui.Error.Printf("Found %d %s and %d %s in %d %s.\n", errs, changelog.Plural(errs, "error"), warns, changelog.Plural(warns, "warning"), v.mods, changelog.Plural(v.mods, "mod"))
 	case warns > 0:
-		ui.Warning.Printf("No errors, but %d %s.\n", warns, plural(warns, "warning"))
+		ui.Warning.Printf("No errors, but %d %s.\n", warns, changelog.Plural(warns, "warning"))
 	case v.mods == 0:
 		ui.Info.Println("The pack has no mods to check.")
 	case v.mods == 1:

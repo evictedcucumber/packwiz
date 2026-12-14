@@ -37,7 +37,7 @@ type modFile struct {
 func validMod(name string) modFile {
 	return modFile{
 		name: name, fileName: name + ".jar", version: "1.0.0", side: core.UniversalSide,
-		url: "https://cdn.modrinth.com/data/" + name + "/versions/v1/" + name + ".jar", hashFormat: "sha512", hash: "abc",
+		url: "https://cdn.modrinth.com/data/" + name + "/versions/v1/" + name + ".jar", hashFormat: "sha512", hash: strings.Repeat("ab", 64),
 		modrinth: true, project: projectOf(name), versionID: "v-" + name,
 		deps: []core.ModDependency{{ID: "elsewhere", Type: "optional"}},
 	}
@@ -183,7 +183,7 @@ func TestValidateChecksWhatAMetadataFileNeeds(t *testing.T) {
 	}{
 		{"no file name", func(m *modFile) { m.fileName = "" }, []string{"error: has no file name"}},
 		{"a file name that leaves the folder", func(m *modFile) { m.fileName = "../alpha.jar" },
-			[]string{`error: file name "../alpha.jar" would put the mod outside the folder its metadata is in`}},
+			[]string{`error: can't be read: filename "../alpha.jar" is not a path inside the mod's folder: it must be written with forward slashes and without ".."`}},
 		{"a file name in a folder is fine", func(m *modFile) { m.fileName = "sub/alpha.jar" }, nil},
 		{"no download URL", func(m *modFile) { m.url = "" }, []string{"error: has no download URL"}},
 		{"a download URL that isn't a web address", func(m *modFile) { m.url = "not a url" },
@@ -196,6 +196,15 @@ func TestValidateChecksWhatAMetadataFileNeeds(t *testing.T) {
 		{"no hash format", func(m *modFile) { m.hashFormat = "" }, []string{"error: has no hash format"}},
 		{"a hash format that isn't known", func(m *modFile) { m.hashFormat = "sha3" }, []string{`error: hash format "sha3" isn't known`}},
 		{"no hash", func(m *modFile) { m.hash = "" }, []string{"error: has no hash"}},
+		{"a hash that isn't hexadecimal", func(m *modFile) { m.hash = strings.Repeat("zz", 64) },
+			[]string{"error: hash isn't 128 hexadecimal characters, as sha512 is"}},
+		{"a hash of the wrong length", func(m *modFile) { m.hashFormat, m.hash = "sha1", strings.Repeat("ab", 64) },
+			[]string{"error: hash isn't 40 hexadecimal characters, as sha1 is"}},
+		{"a sha1 hash", func(m *modFile) { m.hashFormat, m.hash = "sha1", strings.Repeat("ab", 20) }, nil},
+		{"a download from a host Modrinth doesn't serve from", func(m *modFile) { m.url = "https://example.com/alpha.jar" },
+			[]string{`warning: downloads from "example.com", which isn't one of cdn.modrinth.com, github.com, raw.githubusercontent.com, gitlab.com`}},
+		{"a download over http", func(m *modFile) { m.url = "http://cdn.modrinth.com/alpha.jar" },
+			[]string{"warning: downloads over http, not https"}},
 		{"a side that isn't one", func(m *modFile) { m.side = "sideways" }, []string{`error: side "sideways" isn't one of client, server or both`}},
 		{"no side", func(m *modFile) { m.side = "" }, []string{"warning: has no side, so it is on both"}},
 		{"a client mod", func(m *modFile) { m.side = core.ClientSide }, nil},

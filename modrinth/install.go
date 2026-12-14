@@ -3,9 +3,13 @@ package modrinth
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/evictedcucumber/packwiz/cmdshared"
 	modrinthApi "github.com/evictedcucumber/packwiz/modrinth/api"
@@ -82,11 +86,11 @@ compared with the one the pack has, and if they differ you are asked whether to 
 		// Modrinth transparently handles slugs/project IDs in their API; we don't have to detect which one it is.
 		project, versionData, err := resolveTarget(pack, &index, projectID, version, versionID, releaseTypeFlag)
 		if err != nil {
-			ui.Error.Printf("Failed to add project: %s\n", err)
+			ui.Error.Printf("Failed to add project: %s\n", ui.Printable(err.Error()))
 			os.Exit(1)
 		}
 		if err := installVersion(project, versionData, versionFilename, pack, &index, releaseTypeFlag); err != nil {
-			ui.Error.Printf("Failed to add project: %s\n", err)
+			ui.Error.Printf("Failed to add project: %s\n", ui.Printable(err.Error()))
 			os.Exit(1)
 		}
 	},
@@ -98,17 +102,26 @@ func resolveTarget(pack core.Pack, index *core.Index, projectID, versionNumber, 
 	if versionID != "" {
 		version, err := mrDefaultClient.Versions.Get(versionID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to fetch version %s: %v", versionID, err)
+			return nil, nil, fmt.Errorf("failed to fetch version %s: %w", versionID, err)
+		}
+		if err := checkVersion(version); err != nil {
+			return nil, nil, err
+		}
+		if version.ProjectID == nil {
+			return nil, nil, errors.New("Modrinth returned a version without a project")
 		}
 		project, err := mrDefaultClient.Projects.Get(*version.ProjectID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to fetch project %s: %v", *version.ProjectID, err)
+			return nil, nil, fmt.Errorf("failed to fetch project %s: %w", *version.ProjectID, err)
 		}
 		return project, version, nil
 	}
 
 	project, err := mrDefaultClient.Projects.Get(projectID)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkProject(project); err != nil {
 		return nil, nil, err
 	}
 	if versionNumber != "" {
@@ -134,6 +147,9 @@ func installProject(project *modrinthApi.Project, versionFilename string, pack c
 // the pack. releaseType is the release type to accept if it was asked for, and else the project is looked up with the one
 // it was added with, if the pack has it.
 func latestVersionOfProject(project *modrinthApi.Project, pack core.Pack, index *core.Index, releaseType string) (*modrinthApi.Version, error) {
+	if err := checkProject(project); err != nil {
+		return nil, err
+	}
 	lookupReleaseType := releaseType
 	if lookupReleaseType == "" {
 		// A project that is already added is looked up with the release type it was added with, as 'packwiz mr update'
@@ -151,7 +167,7 @@ func latestVersionOfProject(project *modrinthApi.Project, pack core.Pack, index 
 	acceptFabric := runsFabricMods(pack, getInstalledProjectIDs(index))
 	latestVersion, err := getLatestVersion(*project.ID, *project.Title, pack, lookupReleaseType, acceptFabric)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get latest version: %v", err)
+		return nil, fmt.Errorf("failed to get latest version: %w", err)
 	}
 	if latestVersion.ID == nil {
 		return nil, errors.New("mod not available for the configured Minecraft version(s) (use the 'packwiz settings acceptable-versions' command to accept more) or loader")
@@ -160,6 +176,76 @@ func latestVersionOfProject(project *modrinthApi.Project, pack core.Pack, index 
 }
 
 const maxCycles = 20
+
+// What the API sends can leave out any field, so what is used of a project, version or file is checked first.
+
+func checkProject(p *modrinthApi.Project) error {
+	if p == nil || p.ID == nil || p.Title == nil || p.ProjectType == nil {
+		return errors.New("Modrinth returned a project without an ID, title or type")
+	}
+	return nil
+}
+
+func checkVersion(v *modrinthApi.Version) error {
+	if v == nil || v.ID == nil {
+		return errors.New("Modrinth returned a version without an ID")
+	}
+	if len(v.Files) == 0 {
+		return errors.New("version doesn't have any files attached")
+	}
+	return nil
+}
+
+// checkFile makes sure a file has what it is installed with, that its name is a plain one, as it is where it is
+// written in the pack, and that it is downloaded over https.
+func checkFile(f *modrinthApi.File) error {
+	if f == nil || f.Filename == nil || f.URL == nil {
+		return errors.New("Modrinth returned a file without a name or URL")
+	}
+	if !core.IsLocalSlashPath(*f.Filename) || strings.Contains(*f.Filename, "/") {
+		return fmt.Errorf("Modrinth returned a file with an unsafe name: %q", *f.Filename)
+	}
+	if u, err := url.Parse(*f.URL); err != nil || u.Scheme != "https" {
+		return fmt.Errorf("Modrinth returned a file that isn't downloaded over https: %q", *f.URL)
+	}
+	return nil
+}
+
+// chooseFile is the primary file of a version, or the one named preferred, else its first. The version has files.
+func chooseFile(v *modrinthApi.Version, preferred string) *modrinthApi.File {
+	file := v.Files[0]
+	for _, f := range v.Files {
+		if isPrimary(f) || (preferred != "" && f != nil && f.Filename != nil && preferred == *f.Filename) {
+			file = f
+		}
+	}
+	return file
+}
+
+// getProjects and getVersions look up IDs in batches, as the API takes only so many at once.
+func getProjects(ids []string) ([]*modrinthApi.Project, error) {
+	var all []*modrinthApi.Project
+	for batch := range slices.Chunk(ids, versionLookupBatchSize) {
+		projects, err := mrDefaultClient.Projects.GetMultiple(batch)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, projects...)
+	}
+	return all, nil
+}
+
+func getVersions(ids []string) ([]*modrinthApi.Version, error) {
+	var all []*modrinthApi.Version
+	for batch := range slices.Chunk(ids, versionLookupBatchSize) {
+		versions, err := mrDefaultClient.Versions.GetMultiple(batch)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, versions...)
+	}
+	return all, nil
+}
 
 type depMetadataStore struct {
 	projectInfo *modrinthApi.Project
@@ -180,14 +266,16 @@ func findDependencies(pack core.Pack, projectIDs, versionIDs, installedProjects 
 	for len(depProjectIDPendingQueue)+len(depVersionIDPendingQueue) > 0 && cycles < maxCycles {
 		// Look up version IDs
 		if len(depVersionIDPendingQueue) > 0 {
-			depVersions, err := mrDefaultClient.Versions.GetMultiple(depVersionIDPendingQueue)
-			if err == nil {
-				for _, v := range depVersions {
-					// Add project ID to queue
-					depProjectIDPendingQueue = append(depProjectIDPendingQueue, *v.ProjectID)
+			depVersions, err := getVersions(depVersionIDPendingQueue)
+			if err != nil {
+				return nil, fmt.Errorf("failed to get dependency data: %w", err)
+			}
+			for _, v := range depVersions {
+				if v == nil || v.ProjectID == nil {
+					return nil, errors.New("failed to get dependency data: invalid response")
 				}
-			} else {
-				notice.Errorf("Error retrieving dependency data: %s", err.Error())
+				// Add project ID to queue
+				depProjectIDPendingQueue = append(depProjectIDPendingQueue, *v.ProjectID)
 			}
 			depVersionIDPendingQueue = depVersionIDPendingQueue[:0]
 		}
@@ -216,27 +304,39 @@ func findDependencies(pack core.Pack, projectIDs, versionIDs, installedProjects 
 		if len(depProjectIDPendingQueue) == 0 {
 			break
 		}
-		depProjects, err := mrDefaultClient.Projects.GetMultiple(depProjectIDPendingQueue)
+		depProjects, err := getProjects(depProjectIDPendingQueue)
 		if err != nil {
-			notice.Errorf("Error retrieving dependency data: %s", err.Error())
+			return nil, fmt.Errorf("failed to get dependency data: %w", err)
 		}
 		depProjectIDPendingQueue = depProjectIDPendingQueue[:0]
 
 		for _, project := range depProjects {
-			if project.ID == nil {
-				return nil, errors.New("failed to get dependency data: invalid response")
+			if err := checkProject(project); err != nil {
+				return nil, fmt.Errorf("failed to get dependency data: %w", err)
 			}
 			// Get latest version - could reuse version lookup data but it's not as easy (particularly since the version won't necessarily be the latest)
 			// Dependencies use the pack's default release type rather than inheriting the flag passed for the mod being added
 			latestVersion, err := getLatestVersion(*project.ID, *project.Title, pack, "", acceptFabric)
 			if err != nil {
-				notice.Errorf("Failed to get latest version of dependency %v: %v", *project.Title, err)
+				notice.Errorf("Failed to get latest version of dependency %v: %v", ui.Printable(*project.Title), err)
+				continue
+			}
+			if err := checkVersion(latestVersion); err != nil {
+				notice.Errorf("Failed to get latest version of dependency %v: %v", ui.Printable(*project.Title), err)
+				continue
+			}
+			file := chooseFile(latestVersion, "")
+			if err := checkFile(file); err != nil {
+				notice.Errorf("Failed to get latest version of dependency %v: %v", ui.Printable(*project.Title), err)
 				continue
 			}
 			// Only got a Fabric version because the pack runs Fabric mods
 			noticeFabricMod(*project.Title, latestVersion, pack)
 
 			for _, dep := range latestVersion.Dependencies {
+				if dep == nil {
+					continue
+				}
 				// TODO: recommend optional dependencies?
 				if dep.DependencyType != nil && *dep.DependencyType == "required" {
 					if dep.ProjectID != nil {
@@ -245,14 +345,6 @@ func findDependencies(pack core.Pack, projectIDs, versionIDs, installedProjects 
 					if dep.VersionID != nil {
 						depVersionIDPendingQueue = append(depVersionIDPendingQueue, *dep.VersionID)
 					}
-				}
-			}
-
-			var file = latestVersion.Files[0]
-			// Prefer the primary file
-			for _, v := range latestVersion.Files {
-				if isPrimary(v) {
-					file = v
 				}
 			}
 
@@ -265,8 +357,8 @@ func findDependencies(pack core.Pack, projectIDs, versionIDs, installedProjects 
 
 		cycles++
 	}
-	if cycles >= maxCycles {
-		return nil, errors.New("dependencies recurse too deeply, try increasing maxCycles")
+	if len(depProjectIDPendingQueue)+len(depVersionIDPendingQueue) > 0 {
+		return nil, fmt.Errorf("dependencies are nested more than %d levels deep", maxCycles)
 	}
 
 	return depMetadata, nil
@@ -295,16 +387,15 @@ type installPlan struct {
 
 // newInstallPlan starts the plan for adding version of project. It asks nothing of Modrinth.
 func newInstallPlan(project *modrinthApi.Project, version *modrinthApi.Version, versionFilename string, pack core.Pack, index *core.Index, releaseType string) (*installPlan, error) {
-	if len(version.Files) == 0 {
-		return nil, errors.New("version doesn't have any files attached")
+	if err := checkProject(project); err != nil {
+		return nil, err
 	}
-
-	var file = version.Files[0]
-	// Prefer the primary file
-	for _, v := range version.Files {
-		if isPrimary(v) || (versionFilename != "" && v.Filename != nil && versionFilename == *v.Filename) {
-			file = v
-		}
+	if err := checkVersion(version); err != nil {
+		return nil, err
+	}
+	file := chooseFile(version, versionFilename)
+	if err := checkFile(file); err != nil {
+		return nil, err
 	}
 	// TODO: handle optional/required resource pack files
 
@@ -345,6 +436,9 @@ func (p *installPlan) lookUpDependencies(index *core.Index) error {
 	var depVersionIDPendingQueue []string
 
 	for _, dep := range p.version.Dependencies {
+		if dep == nil {
+			continue
+		}
 		// TODO: recommend optional dependencies?
 		if dep.DependencyType != nil && *dep.DependencyType == "required" {
 			if dep.VersionID != nil {
@@ -369,13 +463,27 @@ func (p *installPlan) lookUpDependencies(index *core.Index) error {
 }
 
 // apply adds the project to the pack, or updates it if the pack has it, and with addDependencies the dependencies that
-// were found too. Each dependency that was added is passed to added, if that isn't nil. It saves the index and the pack.
-func (p *installPlan) apply(index *core.Index, addDependencies bool, added func(depMetadataStore)) error {
+// were found too, except those the pack has gained since they were looked up. Each dependency that was added is passed to added, if that isn't nil. It saves the index and the pack.
+func (p *installPlan) apply(index *core.Index, addDependencies bool, added func(depMetadataStore)) (err error) {
+	var written []string
+	defer func() {
+		if err != nil && len(written) > 0 {
+			err = fmt.Errorf("%w (already written, but not added to the index: %s; run 'packwiz refresh' to keep them)", err, strings.Join(written, ", "))
+		}
+	}()
+
 	if addDependencies {
+		// The pack may have gained some of them since they were looked up
+		installed := getInstalledProjectIDs(index)
 		for _, v := range p.deps {
-			if err := createFileMeta(v.projectInfo, v.versionInfo, v.fileInfo, p.pack, index, "", true); err != nil {
+			if slices.Contains(installed, *v.projectInfo.ID) {
+				continue
+			}
+			path, err := createFileMeta(v.projectInfo, v.versionInfo, v.fileInfo, p.pack, index, "", true)
+			if err != nil {
 				return err
 			}
+			written = append(written, path)
 			if added != nil {
 				added(v)
 			}
@@ -383,11 +491,14 @@ func (p *installPlan) apply(index *core.Index, addDependencies bool, added func(
 	}
 
 	// Create the metadata file, or update the one the project already has
-	var err error
 	if p.existing != nil {
 		err = updateFileMeta(p.existing, p.version, p.file, p.releaseType, index)
 	} else {
-		err = createFileMeta(p.project, p.version, p.file, p.pack, index, p.releaseType, false)
+		var path string
+		path, err = createFileMeta(p.project, p.version, p.file, p.pack, index, p.releaseType, false)
+		if err == nil {
+			written = append(written, path)
+		}
 	}
 	if err != nil {
 		return err
@@ -401,6 +512,7 @@ func (p *installPlan) apply(index *core.Index, addDependencies bool, added func(
 	if err := index.Write(); err != nil {
 		return err
 	}
+	written = nil // in the index now
 	if err := p.pack.UpdateIndexHash(); err != nil {
 		return err
 	}
@@ -432,7 +544,7 @@ func installVersion(project *modrinthApi.Project, version *modrinthApi.Version, 
 		if len(plan.deps) > 0 {
 			ui.Bold.Println("Dependencies found:")
 			for _, v := range plan.deps {
-				fmt.Println(*v.projectInfo.Title)
+				fmt.Println(ui.Printable(*v.projectInfo.Title))
 			}
 			addDependencies = cmdshared.PromptYesNo("Would you like to add them? [Y/n]: ")
 		} else {
@@ -441,7 +553,7 @@ func installVersion(project *modrinthApi.Project, version *modrinthApi.Version, 
 	}
 
 	err = plan.apply(index, addDependencies, func(v depMetadataStore) {
-		ui.Success.Printf("Dependency \"%s\" successfully added! %s\n", ui.Bold.Sprint(*v.projectInfo.Title), ui.Muted.Sprintf("(%s)", *v.fileInfo.Filename))
+		ui.Success.Printf("Dependency \"%s\" successfully added! %s\n", ui.Bold.Sprint(ui.Printable(*v.projectInfo.Title)), ui.Muted.Sprintf("(%s)", ui.Printable(*v.fileInfo.Filename)))
 	})
 	if err != nil {
 		return err
@@ -451,7 +563,7 @@ func installVersion(project *modrinthApi.Project, version *modrinthApi.Version, 
 	if plan.existing != nil {
 		verb = "updated"
 	}
-	ui.Success.Printf("Project \"%s\" successfully %s! %s\n", ui.Bold.Sprint(*project.Title), verb, ui.Muted.Sprintf("(%s)", *plan.file.Filename))
+	ui.Success.Printf("Project \"%s\" successfully %s! %s\n", ui.Bold.Sprint(ui.Printable(*project.Title)), verb, ui.Muted.Sprintf("(%s)", ui.Printable(*plan.file.Filename)))
 	return nil
 }
 
@@ -461,20 +573,20 @@ func installVersion(project *modrinthApi.Project, version *modrinthApi.Version, 
 func confirmUpdate(plan *installPlan) (bool, error) {
 	existing := plan.existing
 	if plan.upToDate {
-		ui.Success.Printf("\"%s\" is already added and up to date! %s\n", ui.Bold.Sprint(existing.Name), ui.Muted.Sprintf("(%s)", existing.FileName))
+		ui.Success.Printf("\"%s\" is already added and up to date! %s\n", ui.Bold.Sprint(ui.Printable(existing.Name)), ui.Muted.Sprintf("(%s)", ui.Printable(existing.FileName)))
 		return false, nil
 	}
 	// Checked before asking
 	if plan.pinned {
-		return false, fmt.Errorf("\"%s\" is pinned; run the unpin command to allow updating", existing.Name)
+		return false, fmt.Errorf("\"%s\" is pinned; run the unpin command to allow updating", ui.Printable(existing.Name))
 	}
 
 	from, to := existing.Version, versionNumberOf(plan.version)
 	if from == "" || to == "" {
 		// Mods added before their version was recorded only have a file name to go by
-		from, to = existing.FileName, *plan.file.Filename
+		from, to = existing.FileName, deref(plan.file.Filename)
 	}
-	ui.Info.Printf("\"%s\" is already added. Update available: %s\n", ui.Bold.Sprint(existing.Name), ui.Transition(from, to))
+	ui.Info.Printf("\"%s\" is already added. Update available: %s\n", ui.Bold.Sprint(ui.Printable(existing.Name)), ui.Transition(ui.Printable(from), ui.Printable(to)))
 	if !cmdshared.PromptYesNo("Would you like to update it? [Y/n]: ") {
 		ui.Warning.Println("Cancelled!")
 		return false, nil
@@ -492,6 +604,9 @@ func updateFileMeta(mod *core.Mod, version *modrinthApi.Version, file *modrinthA
 	// Only changed when explicitly overridden; otherwise the mod keeps the release type it has
 	if releaseType != "" {
 		mod.Update["modrinth"]["release-type"] = releaseType
+		if err := reparseUpdateData(mod); err != nil {
+			return err
+		}
 	}
 
 	format, hash, err := mod.Write()
@@ -501,26 +616,66 @@ func updateFileMeta(mod *core.Mod, version *modrinthApi.Version, file *modrinthA
 	return index.RefreshFileWithHash(mod.GetFilePath(), format, hash, true)
 }
 
-// createFileMeta adds a project to the pack, at version, by writing its metadata file and putting it in the index
-func createFileMeta(project *modrinthApi.Project, version *modrinthApi.Version, file *modrinthApi.File, pack core.Pack, index *core.Index, releaseType string, isDependency bool) error {
-	modMeta, err := newFileMeta(project, version, file, pack, releaseType, isDependency)
+// createFileMeta adds a project to the pack, at version, by writing its metadata file and putting it in the index. It
+// returns the path of the file, and refuses to replace a file that isn't the same project's.
+func createFileMeta(project *modrinthApi.Project, version *modrinthApi.Version, file *modrinthApi.File, pack core.Pack, index *core.Index, releaseType string, isDependency bool) (string, error) {
+	modMeta, err := newFileMeta(project, version, file, pack, index, releaseType, isDependency)
 	if err != nil {
-		return err
+		return "", err
 	}
-
-	// Overwrites any file already at this path: a project already in the pack is updated in place by installVersion, so
-	// such a file is unrelated. TODO: ask first? (currently assumes the pack is under VCS)
+	path := modMeta.GetFilePath()
+	if err := checkNotOverwriting(path, *project.ID); err != nil {
+		return "", err
+	}
 
 	format, hash, err := modMeta.Write()
 	if err != nil {
-		return err
+		return "", err
 	}
-	return index.RefreshFileWithHash(modMeta.GetFilePath(), format, hash, true)
+	return path, index.RefreshFileWithHash(path, format, hash, true)
+}
+
+// checkNotOverwriting fails if there is a file at path that isn't the metadata of the Modrinth project projectID.
+func checkNotOverwriting(path, projectID string) error {
+	existing, err := core.LoadMod(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%s is already there and can't be read as a mod: %w", path, err)
+	}
+	if data, ok := modrinthUpdateData(&existing); ok && data.ProjectID == projectID {
+		return nil
+	}
+	return fmt.Errorf("%s is already there and is not this project; remove or rename it first", path)
+}
+
+var safeSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// metaName is the name of a project's metadata file: its slug if that is a safe file name, else made from its title.
+func metaName(project *modrinthApi.Project) (string, error) {
+	name := ""
+	if project.Slug != nil && safeSlug.MatchString(*project.Slug) {
+		name = *project.Slug
+	} else if name = core.SlugifyName(*project.Title); !safeSlug.MatchString(name) {
+		return "", fmt.Errorf("can't make a file name for %q", *project.Title)
+	}
+	return name + core.MetaExtension, nil
 }
 
 // newFileMeta is the metadata a project would be added to the pack with, at version, and where it would be saved. It
 // isn't saved, so it can be shown, or changed, first.
-func newFileMeta(project *modrinthApi.Project, version *modrinthApi.Version, file *modrinthApi.File, pack core.Pack, releaseType string, isDependency bool) (core.Mod, error) {
+func newFileMeta(project *modrinthApi.Project, version *modrinthApi.Version, file *modrinthApi.File, pack core.Pack, index *core.Index, releaseType string, isDependency bool) (core.Mod, error) {
+	if err := checkProject(project); err != nil {
+		return core.Mod{}, err
+	}
+	if err := checkVersion(version); err != nil {
+		return core.Mod{}, err
+	}
+	if err := checkFile(file); err != nil {
+		return core.Mod{}, err
+	}
+
 	updateMap := make(map[string]map[string]interface{})
 
 	var err error
@@ -536,7 +691,7 @@ func newFileMeta(project *modrinthApi.Project, version *modrinthApi.Version, fil
 
 	side := getSide(project)
 	if side == "" {
-		notice.Warnf("%s", "Warning: Project doesn't have a side that's supported; assuming universal. Server: "+*project.ServerSide+" Client: "+*project.ClientSide)
+		notice.Warnf("Warning: Project doesn't have a side that's supported; assuming universal. Server: %s Client: %s", ui.Printable(deref(project.ServerSide)), ui.Printable(deref(project.ClientSide)))
 		side = core.UniversalSide
 	}
 
@@ -564,12 +719,19 @@ func newFileMeta(project *modrinthApi.Project, version *modrinthApi.Version, fil
 	if err != nil {
 		return core.Mod{}, err
 	}
-	if project.Slug != nil {
-		modMeta.SetMetaPath(filepath.Join(folder, *project.Slug+core.MetaExtension))
-	} else {
-		modMeta.SetMetaPath(filepath.Join(folder, core.SlugifyName(*project.Title)+core.MetaExtension))
+	name, err := metaName(project)
+	if err != nil {
+		return core.Mod{}, err
 	}
+	modMeta.SetMetaPath(index.ResolveIndexPath(filepath.Join(folder, name)))
 	return modMeta, nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 var projectIDFlag string

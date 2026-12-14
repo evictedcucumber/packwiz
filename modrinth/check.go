@@ -120,8 +120,9 @@ func (c *Check) PlanFixes() *Fixes {
 // Empty is whether there is nothing to do.
 func (f *Fixes) Empty() bool { return f.plan.empty() }
 
-// Apply makes the changes and saves the index and pack. It reads the pack again, so changes made since planning are
-// kept. It returns how many files were changed and an error for those that weren't; one that fails doesn't stop the others.
+// Apply makes the changes and saves the index and pack. It reads the pack again, and leaves alone, with an error, a file
+// whose side is no longer what it was planned from, and skips, with a notice, a dependency the pack has gained since. Nothing else is compared. What it said is added to
+// Notices. It returns how many files were changed and an error for those that weren't; one that fails doesn't stop the others.
 func (f *Fixes) Apply() (changed int, err error) {
 	pack, err := core.LoadPack()
 	if err != nil {
@@ -131,6 +132,11 @@ func (f *Fixes) Apply() (changed int, err error) {
 	if err != nil {
 		return 0, err
 	}
-	notice.Collect(func() { changed, err = f.plan.apply(&pack, &index) })
+	notices := notice.Collect(func() { changed, err = f.plan.apply(&pack, &index) })
+	for _, n := range notices {
+		if n.Level != notice.Muted {
+			f.Notices = append(f.Notices, n.Text)
+		}
+	}
 	return changed, err
 }

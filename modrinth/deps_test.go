@@ -62,8 +62,8 @@ func TestDependenciesFetchesWhatAModRecordsNoneOfAndSavesItWhenAsked(t *testing.
 	pack, index := neoForgePack(t)
 	addModWithDependencies(t, pack, &index, nil)
 	httpmock.Activate(t)
-	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/version/v1`,
-		httpmock.NewStringResponder(200, `{"id":"v1","dependencies":[{"project_id":"lib1","dependency_type":"required"}]}`))
+	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/versions`,
+		httpmock.NewStringResponder(200, `[{"id":"v1","dependencies":[{"project_id":"lib1","dependency_type":"required"}]}]`))
 	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/projects`,
 		httpmock.NewJsonResponderOrPanic(200, []map[string]string{{"id": "lib1", "title": "Lib"}}))
 
@@ -96,8 +96,8 @@ func TestDependenciesSaveKeepsWhatWasChangedInThePackSinceTheyWereFetched(t *tes
 	pack, index := neoForgePack(t)
 	addModWithDependencies(t, pack, &index, nil)
 	httpmock.Activate(t)
-	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/version/v1`,
-		httpmock.NewStringResponder(200, `{"id":"v1","dependencies":[{"project_id":"lib1","dependency_type":"required"}]}`))
+	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/versions`,
+		httpmock.NewStringResponder(200, `[{"id":"v1","dependencies":[{"project_id":"lib1","dependency_type":"required"}]}]`))
 	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/projects`, httpmock.NewJsonResponderOrPanic(200, []map[string]string{}))
 
 	report, err := Dependencies(pack, index, false)
@@ -124,7 +124,7 @@ func TestDependenciesSaysWhichModsCouldNotBeLookedUp(t *testing.T) {
 	pack, index := neoForgePack(t)
 	addModWithDependencies(t, pack, &index, nil)
 	httpmock.Activate(t)
-	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/version/v1`, httpmock.NewErrorResponder(errors.New("no network")))
+	httpmock.RegisterResponder("GET", `=~^https://api\.modrinth\.com/v2/versions`, httpmock.NewErrorResponder(errors.New("no network")))
 
 	report, err := Dependencies(pack, index, false)
 	if err != nil {

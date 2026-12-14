@@ -279,7 +279,7 @@ func TestMissingVersionIsLookedUpAndRecordedFromModrinth(t *testing.T) {
 	pack, index := setupPackFixture(t)
 	project, version, file := testProjectAndFile()
 	version.VersionNumber = nil // as if added before the version number was recorded
-	if err := createFileMeta(project, version, file, pack, &index, "", false); err != nil {
+	if _, err := createFileMeta(project, version, file, pack, &index, "", false); err != nil {
 		t.Fatalf("createFileMeta() returned error: %v", err)
 	}
 	serveVersions(t, map[string]string{"v1": "1.2.3"})

@@ -4,15 +4,18 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/http"
 	"net/url"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/evictedcucumber/packwiz/cmd"
 	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/internal/notice"
+	"github.com/evictedcucumber/packwiz/internal/ui"
 	modrinthApi "github.com/evictedcucumber/packwiz/modrinth/api"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -25,14 +28,23 @@ var modrinthCmd = &cobra.Command{
 	Short:   "Manage modrinth-based mods",
 }
 
-var mrDefaultClient = modrinthApi.NewClient(&http.Client{})
+var mrDefaultClient = modrinthApi.NewClient(core.HTTPClient)
 
 func init() {
 	cmd.Add(modrinthCmd)
 	modrinthCmd.AddCommand(cmd.UpdateCmd, cmd.PinCmd, cmd.UnpinCmd, cmd.MarkDependencyCmd, cmd.UnmarkDependencyCmd)
 	core.Updaters["modrinth"] = mrUpdater{}
 
-	mrDefaultClient.UserAgent = core.UserAgent
+	mrDefaultClient.UserAgent = userAgent()
+}
+
+// userAgent names the project and its version, with no way to contact a person.
+func userAgent() string {
+	version := "dev"
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		version = info.Main.Version
+	}
+	return "evictedcucumber/packwiz/" + version
 }
 
 // "Loaders" that are supported regardless of the configured mod loaders
@@ -122,8 +134,10 @@ func getProjectTypeFolder(projectType string, fileLoaders []string, packLoaders 
 				bestLoaderIdx = idx
 			}
 		}
-		if bestLoaderIdx > -1 && bestLoaderIdx < math.MaxInt {
-			return loaderFolders[loaderPreferenceList[bestLoaderIdx]], nil
+		if bestLoaderIdx < math.MaxInt {
+			if folder := loaderFolders[loaderPreferenceList[bestLoaderIdx]]; folder != "" {
+				return folder, nil
+			}
 		}
 		return "shaderpacks", nil
 	} else if projectType == "mod" {
@@ -137,8 +151,10 @@ func getProjectTypeFolder(projectType string, fileLoaders []string, packLoaders 
 				}
 			}
 		}
-		if bestLoaderIdx > -1 && bestLoaderIdx < math.MaxInt {
-			return loaderFolders[loaderPreferenceList[bestLoaderIdx]], nil
+		if bestLoaderIdx < math.MaxInt {
+			if folder := loaderFolders[loaderPreferenceList[bestLoaderIdx]]; folder != "" {
+				return folder, nil
+			}
 		}
 
 		// Datapack loader is "datapack"
@@ -158,7 +174,7 @@ func getProjectTypeFolder(projectType string, fileLoaders []string, packLoaders 
 
 var urlRegexes = [...]*regexp.Regexp{
 	// Slug/version number regex from https://github.com/modrinth/labrinth/blob/1679a3f844497d756d0cf272c5374a5236eabd42/src/util/validate.rs#L8
-	regexp.MustCompile("^https?://(www.)?modrinth\\.com/(?P<urlCategory>[^/]+)/(?P<slug>[a-zA-Z0-9!@$()`.+,_\"-]{3,64})(?:/version/(?P<version>[a-zA-Z0-9!@$()`.+,_\"-]{1,32}))?"),
+	regexp.MustCompile("^https?://(www\\.)?modrinth\\.com/(?P<urlCategory>[^/]+)/(?P<slug>[a-zA-Z0-9!@$()`.+,_\"-]{3,64})(?:/version/(?P<version>[a-zA-Z0-9!@$()`.+,_\"-]{1,32}))?(?:[/?#].*)?$"),
 	// Version/project IDs are more restrictive: [a-zA-Z0-9]+ (base62)
 	regexp.MustCompile("^https?://cdn\\.modrinth\\.com/data/(?P<slug>[a-zA-Z0-9]+)/versions/(?P<versionID>[a-zA-Z0-9]+)/(?P<filename>[^/]+)$"),
 }
@@ -258,6 +274,17 @@ func filterVersionsByReleaseType(versions []*modrinthApi.Version, releaseType st
 
 const versionNumberSeparators = "-_+ "
 
+var loaderTagRegexps sync.Map // loader alternation -> *regexp.Regexp
+
+func loaderTagRegexp(loaders string) *regexp.Regexp {
+	if cached, ok := loaderTagRegexps.Load(loaders); ok {
+		return cached.(*regexp.Regexp)
+	}
+	tag := regexp.MustCompile(`(?i)(^|[` + versionNumberSeparators + `])(?:` + loaders + `)([` + versionNumberSeparators + `]|$)`)
+	loaderTagRegexps.Store(loaders, tag)
+	return tag
+}
+
 // comparableVersionNumber strips the loader tags ("neoforge_1.21-2.0.8") that authors add and change between releases,
 // as FlexVer would otherwise order them as text against numbers.
 func comparableVersionNumber(v *modrinthApi.Version) string {
@@ -272,7 +299,7 @@ func comparableVersionNumber(v *modrinthApi.Version) string {
 		return number
 	}
 
-	tag := regexp.MustCompile(`(?i)(^|[` + versionNumberSeparators + `])(?:` + strings.Join(loaders, "|") + `)([` + versionNumberSeparators + `]|$)`)
+	tag := loaderTagRegexp(strings.Join(loaders, "|"))
 	stripped := tag.ReplaceAllString(number, "${1}")
 	if stripped == number {
 		return number
@@ -328,7 +355,7 @@ func findLatestVersion(versions []*modrinthApi.Version, gameVersions []string, u
 		}
 		if compare == 0 {
 			// Other comparisons are equal, compare date instead
-			if v.DatePublished.After(*latestValidVersion.DatePublished) {
+			if publishedAt(v).After(publishedAt(latestValidVersion)) {
 				compare = 1
 			}
 		}
@@ -339,6 +366,14 @@ func findLatestVersion(versions []*modrinthApi.Version, gameVersions []string, u
 	}
 
 	return latestValidVersion
+}
+
+// publishedAt treats a version without a date as the oldest
+func publishedAt(v *modrinthApi.Version) time.Time {
+	if v.DatePublished == nil {
+		return time.Time{}
+	}
+	return *v.DatePublished
 }
 
 // noVersionsError is a project having no usable version, as opposed to a failed lookup
@@ -405,7 +440,7 @@ func latestVersionFor(projectID string, name string, gameVersions []string, load
 	// TODO: ask user which one to use?
 	latest := findLatestVersion(result, gameVersions, false)
 	if higher := findHigherNumbered(latest, result, gameVersions); higher != nil {
-		notice.Warnf("Warning: using the newest version of %s, %s, although %s has a higher version number", name, describeVersion(latest), describeVersion(higher))
+		notice.Warnf("Warning: using the newest version of %s, %s, although %s has a higher version number", ui.Printable(name), ui.Printable(describeVersion(latest)), ui.Printable(describeVersion(higher)))
 	}
 
 	return latest, nil
@@ -543,20 +578,23 @@ func resolveVersion(project *modrinthApi.Project, version string) (*modrinthApi.
 	if slices.Contains(project.Versions, version) {
 		versionData, err := mrDefaultClient.Versions.Get(version)
 		if err != nil {
-			return nil, fmt.Errorf("failed to fetch version %s: %v", version, err)
+			return nil, fmt.Errorf("failed to fetch version %s: %w", version, err)
 		}
 		return versionData, nil
 	}
 
 	// Look up all versions
 	// TODO: PR a version number filter to Modrinth?
+	if project.ID == nil {
+		return nil, errors.New("Modrinth returned a project without an ID")
+	}
 	versionsList, err := mrDefaultClient.Versions.ListVersions(*project.ID, modrinthApi.ListVersionsOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch version list for %s: %v", *project.ID, err)
+		return nil, fmt.Errorf("failed to fetch version list for %s: %w", *project.ID, err)
 	}
 	// Traverse in reverse order: Modrinth knossos always gives the oldest file precedence over having the version number path
 	for i := len(versionsList) - 1; i >= 0; i-- {
-		if *versionsList[i].VersionNumber == version {
+		if versionNumberOf(versionsList[i]) == version {
 			return versionsList[i], nil
 		}
 	}
@@ -572,7 +610,7 @@ func buildDependencyList(version *modrinthApi.Version) []core.ModDependency {
 
 	var versionIDsToResolve []string
 	for _, dep := range version.Dependencies {
-		if dep.ProjectID == nil && dep.VersionID != nil {
+		if dep != nil && dep.ProjectID == nil && dep.VersionID != nil {
 			versionIDsToResolve = append(versionIDsToResolve, *dep.VersionID)
 		}
 	}
@@ -584,7 +622,7 @@ func buildDependencyList(version *modrinthApi.Version) []core.ModDependency {
 			notice.Warnf("Warning: failed to resolve dependency version IDs: %v", err)
 		} else {
 			for _, v := range versions {
-				if v.ID != nil && v.ProjectID != nil {
+				if v != nil && v.ID != nil && v.ProjectID != nil {
 					resolvedProjectIDs[*v.ID] = *v.ProjectID
 				}
 			}
@@ -594,6 +632,9 @@ func buildDependencyList(version *modrinthApi.Version) []core.ModDependency {
 	var deps []core.ModDependency
 	seen := make(map[string]bool)
 	for _, dep := range version.Dependencies {
+		if dep == nil {
+			continue
+		}
 		var projectID string
 		if dep.ProjectID != nil {
 			projectID = *dep.ProjectID
@@ -605,7 +646,8 @@ func buildDependencyList(version *modrinthApi.Version) []core.ModDependency {
 		}
 		seen[projectID] = true
 
-		depType := "required"
+		// A dependency that doesn't say how it is needed isn't taken as required, as findDependencies doesn't either
+		depType := "unknown"
 		if dep.DependencyType != nil && *dep.DependencyType != "" {
 			depType = *dep.DependencyType
 		}

@@ -27,20 +27,15 @@ func runsOnClient(side string) bool {
 	return side != core.ServerSide
 }
 
-// projectIDOf is the Modrinth project a mod is from, or "" if it isn't from one. A mod that was made in memory rather
+// ProjectID is the Modrinth project a mod is from, or "" if it isn't from one. A mod that was made in memory rather
 // than read from a file (see newFileMeta) has no parsed update data yet, so its project is read from the data it would
 // be saved with.
-func projectIDOf(mod *core.Mod) string {
+func ProjectID(mod *core.Mod) string {
 	if data, ok := modrinthUpdateData(mod); ok {
 		return data.ProjectID
 	}
 	id, _ := mod.Update["modrinth"]["mod-id"].(string)
 	return id
-}
-
-// ProjectID is the Modrinth project a mod is from, or "" if it isn't from one.
-func ProjectID(mod *core.Mod) string {
-	return projectIDOf(mod)
 }
 
 // widenSides puts each server-only mod on both sides when a client-side mod requires it, repeating until nothing
@@ -49,7 +44,7 @@ func ProjectID(mod *core.Mod) string {
 func widenSides(mods []*core.Mod) []sidePromotion {
 	byProject := make(map[string]*core.Mod, len(mods))
 	for _, mod := range mods {
-		if id := projectIDOf(mod); id != "" {
+		if id := ProjectID(mod); id != "" {
 			byProject[id] = mod
 		}
 	}
@@ -121,7 +116,7 @@ func promoteSides(index *core.Index) error {
 		if err := index.RefreshFileWithHash(p.mod.GetFilePath(), format, hash, true); err != nil {
 			return err
 		}
-		notice.Infof("Notice: %s is now on both sides, as %s needs it on the client", ui.Bold.Sprint(p.mod.Name), ui.Bold.Sprint(p.neededBy.Name))
+		notice.Infof("Notice: %s is now on both sides, as %s needs it on the client", ui.Bold.Sprint(ui.Printable(p.mod.Name)), ui.Bold.Sprint(ui.Printable(p.neededBy.Name)))
 	}
 	return nil
 }

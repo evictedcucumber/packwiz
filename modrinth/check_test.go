@@ -69,7 +69,7 @@ func TestCheckPackSaysNothingOnTheTerminal(t *testing.T) {
 	}
 }
 
-func TestCheckPackReportsWhatLookupsSaidAsNotices(t *testing.T) {
+func TestCheckPackReportsAFailedLookupAsAWarningAndNotAsANotice(t *testing.T) {
 	pack, index := validatablePack(t)
 	plain := validMod("alpha")
 	plain.deps = nil
@@ -88,6 +88,10 @@ func TestCheckPackReportsWhatLookupsSaidAsNotices(t *testing.T) {
 	}
 	if !strings.Contains(joined, "dependencies not checked") {
 		t.Errorf("the findings don't say that dependencies weren't checked:\n%s", joined)
+	}
+	// A lookup that failed is a finding, which is all it says: nothing is left over as a notice
+	if len(check.Notices) != 0 {
+		t.Errorf("the notices are %q, want none as the lookup's failure is a finding", check.Notices)
 	}
 }
 

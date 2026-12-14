@@ -82,7 +82,7 @@ func TestCreateFileMetaWritesModAndUpdatesIndex(t *testing.T) {
 	pack, index := setupPackFixture(t)
 	project, version, file := testProjectAndFile()
 
-	if err := createFileMeta(project, version, file, pack, &index, "", false); err != nil {
+	if _, err := createFileMeta(project, version, file, pack, &index, "", false); err != nil {
 		t.Fatalf("createFileMeta() returned error: %v", err)
 	}
 
@@ -125,7 +125,7 @@ func TestCreateFileMetaWithoutVersionNumber(t *testing.T) {
 	project, version, file := testProjectAndFile()
 	version.VersionNumber = nil
 
-	if err := createFileMeta(project, version, file, pack, &index, "", false); err != nil {
+	if _, err := createFileMeta(project, version, file, pack, &index, "", false); err != nil {
 		t.Fatalf("createFileMeta() returned error: %v", err)
 	}
 
@@ -143,7 +143,7 @@ func TestCreateFileMetaAsDependency(t *testing.T) {
 	pack, index := setupPackFixture(t)
 	project, version, file := testProjectAndFile()
 
-	if err := createFileMeta(project, version, file, pack, &index, "", true); err != nil {
+	if _, err := createFileMeta(project, version, file, pack, &index, "", true); err != nil {
 		t.Fatalf("createFileMeta() returned error: %v", err)
 	}
 
@@ -163,7 +163,7 @@ func TestCreateFileMetaNoHashReturnsError(t *testing.T) {
 	project, version, _ := testProjectAndFile()
 	file := &modrinthApi.File{URL: strPtr("https://example.com/test.jar"), Filename: strPtr("test.jar")}
 
-	if err := createFileMeta(project, version, file, pack, &index, "", false); err == nil {
+	if _, err := createFileMeta(project, version, file, pack, &index, "", false); err == nil {
 		t.Error("expected an error when the file has no hashes, got nil")
 	}
 }

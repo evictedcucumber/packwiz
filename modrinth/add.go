@@ -130,7 +130,7 @@ func planAdd(pack core.Pack, index *core.Index, projectID, versionNumber, versio
 		return nil, err
 	}
 	for _, d := range plan.deps {
-		result.Dependencies = append(result.Dependencies, AddDependency{Name: *d.projectInfo.Title, Version: versionNumberOf(d.versionInfo), File: *d.fileInfo.Filename})
+		result.Dependencies = append(result.Dependencies, AddDependency{Name: *d.projectInfo.Title, Version: versionNumberOf(d.versionInfo), File: deref(d.fileInfo.Filename)})
 	}
 	return result, nil
 }
@@ -148,8 +148,12 @@ type AddResult struct {
 }
 
 // Apply adds the project, or updates it if the pack has it, along with the dependencies if withDependencies. It reads the
-// pack again, so a project added, removed or pinned since planning is refused.
+// pack again and refuses if the project has since been added or removed, or if it is pinned now; a dependency the pack
+// has gained since is skipped. Nothing else is compared, so other changes to the pack are not noticed.
 func (p *AddPlan) Apply(withDependencies bool) (*AddResult, error) {
+	if p == nil || p.plan == nil {
+		return nil, errors.New("there is no plan to apply; look the project up first")
+	}
 	if p.Existing != nil && (p.Existing.UpToDate || p.Existing.Pinned) {
 		return nil, errors.New("there is nothing to do: " + p.Existing.Name + " is up to date or pinned")
 	}
