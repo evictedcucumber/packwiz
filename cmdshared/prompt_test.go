@@ -41,18 +41,23 @@ func TestPromptYesNoReadsFromReplacedStdin(t *testing.T) {
 	}
 }
 
-func TestPromptYesNoDefaultNeedsTheOtherAnswerGivenAsSuch(t *testing.T) {
+func TestPromptYesNoDefaultAcceptsOnlyYesAndNo(t *testing.T) {
 	for _, tc := range []struct {
 		answer string
 		def    bool
 		want   bool
 	}{
-		{"\n", false, false}, {"y\n", false, true}, {"yes\n", false, true}, {"maybe\n", false, false},
-		{"\n", true, true}, {"n\n", true, false}, {"maybe\n", true, true},
+		{"\n", false, false}, {"y\n", false, true}, {"YES\n", false, true}, {"No\n", false, false},
+		{"\n", true, true}, {"n\n", true, false}, {"nope\ny\n", true, true}, {"maybe\nn\n", true, false},
+		{"yy\nyes\n", false, true},
+		// A typo is never an answer, and with nothing left to read the answer is the safe one, whatever the default
+		{"maybe\n", true, false}, {"", true, false}, {"", false, false},
 	} {
 		cmdtest.SetStdin(t, tc.answer)
 		var got bool
-		cmdtest.CaptureStdout(t, func() { got = PromptYesNoDefault("Sure? [y/N]", tc.def) })
+		cmdtest.CaptureStderr(t, func() {
+			cmdtest.CaptureStdout(t, func() { got = PromptYesNoDefault("Sure? [y/N]", tc.def) })
+		})
 		if got != tc.want {
 			t.Errorf("PromptYesNoDefault() with default %v answered %q = %v, want %v", tc.def, tc.answer, got, tc.want)
 		}

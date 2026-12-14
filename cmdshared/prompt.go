@@ -31,25 +31,32 @@ func PromptYesNo(prompt string) bool {
 	return PromptYesNoDefault(prompt, true)
 }
 
-// PromptYesNoDefault asks a yes or no question, where no answer is def, as is any answer that isn't the other one.
+// PromptYesNoDefault asks a yes or no question, where no answer is def. It accepts y, yes, n and no in any case and asks
+// again for anything else, so a typo is never taken for an answer. At the end of the input it returns false, the safe
+// answer, as there is nobody to ask.
 func PromptYesNoDefault(prompt string, def bool) bool {
-	fmt.Print(ui.Prompt(prompt))
-	answer, err := stdin().ReadString('\n')
-	// The last answer of piped input needn't end in a newline (printf 'y'); only having no answer at all is a failure
-	if err != nil && !(errors.Is(err, io.EOF) && answer != "") {
-		ui.Error.Printf("Failed to prompt user: %v\n", err)
-		os.Exit(1)
-	}
+	for {
+		fmt.Print(ui.Prompt(prompt))
+		answer, err := stdin().ReadString('\n')
+		// The last answer of piped input needn't end in a newline (printf 'y'); only having no answer at all is a failure
+		if err != nil && answer == "" {
+			if !errors.Is(err, io.EOF) {
+				ui.Error.For(os.Stderr).Printf("Failed to prompt user: %v\n", err)
+			}
+			fmt.Println()
+			return false
+		}
 
-	ansNormal := strings.ToLower(strings.TrimSpace(answer))
-	if len(ansNormal) == 0 {
-		return def
+		switch strings.ToLower(strings.TrimSpace(answer)) {
+		case "":
+			return def
+		case "y", "yes":
+			return true
+		case "n", "no":
+			return false
+		}
+		ui.Warning.For(os.Stderr).Println("Please answer y or n.")
 	}
-	// Only the answer that isn't the default has to be given as such
-	if def {
-		return ansNormal[0] != 'n'
-	}
-	return ansNormal[0] == 'y'
 }
 
 // ReadLine reads a line of what is typed, without its line break, from the reader the prompts read from. At the end of
