@@ -51,7 +51,7 @@ func isCygwinTerminal(f *os.File) bool {
 	if err := windows.GetFileInformationByHandleEx(handle, windows.FileNameInfo, (*byte)(unsafe.Pointer(&info[0])), uint32(len(info)*2)); err != nil {
 		return false
 	}
-	length := int(*(*uint32)(unsafe.Pointer(&info[0]))) / 2
+	length := int(uint32(info[0])|uint32(info[1])<<16) / 2 // Windows is little-endian
 	if length > len(info)-2 {
 		return false
 	}
