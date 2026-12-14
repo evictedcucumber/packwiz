@@ -171,3 +171,20 @@ func TestDefaultPackNameIsWhatTheCurrentFolderIsCalled(t *testing.T) {
 		t.Errorf("DefaultPackName() = %q, want %q", got, want)
 	}
 }
+
+func TestCreatePackRefusesAnIndexOutsideThePack(t *testing.T) {
+	outside := t.TempDir() + "/index.toml"
+	for _, file := range []string{outside, "../index.toml", `sub\index.toml`} {
+		cmdtest.Chdir(t)
+		_, err := createPack(NewPack{Name: "P", MCVersion: "1.21.1", IndexFile: file}, true, nil)
+		if err == nil || !strings.Contains(err.Error(), "index file") {
+			t.Errorf("createPack() with index %q = %v, want an error about the index file", file, err)
+		}
+		if _, err := os.Stat("pack.toml"); err == nil {
+			t.Errorf("a pack was written with index %q", file)
+		}
+		if _, err := os.Stat(outside); err == nil {
+			t.Errorf("an index was created at %q", outside)
+		}
+	}
+}

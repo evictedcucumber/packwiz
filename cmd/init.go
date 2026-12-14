@@ -1,9 +1,9 @@
 package cmd
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -39,19 +39,27 @@ the pack again.`,
 			}
 			return
 		} else if err != nil && !os.IsNotExist(err) {
-			ui.Error.Printf("Error checking pack file: %s\n", err)
+			ui.Error.For(os.Stderr).Printf("Error checking pack file: %s\n", err)
 			os.Exit(1)
+		}
+
+		// Making a pack again keeps what the questions don't ask about; a pack that can't be read has nothing to keep
+		var previous *core.Pack
+		if err == nil {
+			if data, err := os.ReadFile(viper.GetString("pack-file")); err == nil {
+				if old, err := core.ParsePack(data); err == nil {
+					previous = &old
+				}
+			}
+		}
+		indexFile := viper.GetString("init.index-file")
+		if previous != nil && !cmd.Flags().Changed("index-file") && previous.Index.File != "" {
+			indexFile = previous.Index.File
 		}
 
 		name, err := cmd.Flags().GetString("name")
 		if err != nil || len(name) == 0 {
-			wd, err := os.Getwd()
-			directoryName := "."
-			if err == nil {
-				directoryName = filepath.Base(wd)
-			}
-			if directoryName != "." && len(directoryName) > 0 {
-				name = packNameFromDirectory(directoryName)
+			if name = DefaultPackName(); name != "" {
 				name = initReadValue("Modpack name ["+name+"]: ", name)
 			} else {
 				name = initReadValue("Modpack name: ", "")
@@ -70,13 +78,13 @@ the pack again.`,
 
 		mcVersions, err := cmdshared.GetValidMCVersions()
 		if err != nil {
-			ui.Error.Printf("Failed to get latest minecraft versions: %s\n", err)
+			ui.Error.For(os.Stderr).Printf("Failed to get latest minecraft versions: %s\n", err)
 			os.Exit(1)
 		}
 
 		mcVersion := viper.GetString("init.mc-version")
 		if len(mcVersion) > 0 && !mcVersions.IsValid(mcVersion) {
-			ui.Error.Println("\"" + mcVersion + "\" is not a valid Minecraft version!")
+			ui.Error.For(os.Stderr).Println("\"" + mcVersion + "\" is not a valid Minecraft version!")
 			mcVersion = ""
 		}
 		if len(mcVersion) == 0 {
@@ -104,7 +112,7 @@ the pack again.`,
 
 		modLoaderName := strings.ToLower(viper.GetString("init.modloader"))
 		if len(modLoaderName) > 0 && !isValidLoaderChoice(modLoaderName) {
-			ui.Error.Println("\"" + modLoaderName + "\" is not a supported mod loader! Use \"none\" to specify no modloader, or to configure one manually.")
+			ui.Error.For(os.Stderr).Println("\"" + modLoaderName + "\" is not a supported mod loader! Use \"none\" to specify no modloader, or to configure one manually.")
 			ui.Info.Println("The following mod loaders are supported: " + strings.Join(validLoaderChoices, ", "))
 			modLoaderName = ""
 		}
@@ -121,9 +129,9 @@ the pack again.`,
 		loader, ok := core.ModLoaders[modLoaderName]
 		modLoaderVersions := make(map[string]string)
 		if modLoaderName != "none" && ok {
-			versionData, err := core.DoQuery(core.MakeQuery(loader, mcVersion))
+			versionData, err := LoaderVersions(modLoaderName, mcVersion)
 			if err != nil {
-				ui.Error.Printf("Error loading versions: %s\n", err)
+				ui.Error.For(os.Stderr).Printf("Error loading versions: %s\n", err)
 				os.Exit(1)
 			}
 			resolveVersion := func(v string) string { return LoaderVersion(loader, mcVersion, v) }
@@ -131,7 +139,7 @@ the pack again.`,
 
 			componentVersion := viper.GetString("init." + loader.Name + "-version")
 			if len(componentVersion) > 0 && !isValidComponentVersion(componentVersion) {
-				ui.Error.Println("\"" + componentVersion + "\" is not a valid " + loader.FriendlyName + " version!")
+				ui.Error.For(os.Stderr).Println("\"" + componentVersion + "\" is not a valid " + loader.FriendlyName + " version!")
 				componentVersion = ""
 			}
 			if len(componentVersion) == 0 {
@@ -150,13 +158,13 @@ the pack again.`,
 			modLoaderVersions[loader.Name] = resolveVersion(componentVersion)
 		}
 
-		_, err = createPack(NewPack{
+		_, err = createPackKeeping(NewPack{
 			Name: name, Author: author, Version: version, MCVersion: mcVersion,
 			Loader: modLoaderName, LoaderVersion: modLoaderVersions[modLoaderName],
-			IndexFile: viper.GetString("init.index-file"),
-		}, false, func(indexFile string) { ui.Success.Println(indexFile + " created!") })
+			IndexFile: indexFile,
+		}, previous, false, func(indexFile string) { ui.Success.Println(indexFile + " created!") })
 		if err != nil {
-			ui.Error.Println(err)
+			ui.Error.For(os.Stderr).Println(err)
 			os.Exit(1)
 		}
 		ui.Success.Println(viper.GetString("pack-file") + " created!")
@@ -228,9 +236,55 @@ func CreatePack(pack NewPack) error {
 // has. indexCreated, if it isn't nil, is told when the index file is made, which is before the rest. With quiet, nothing is
 // printed, not even the progress of the refresh.
 func createPack(np NewPack, quiet bool, indexCreated func(indexFile string)) (created bool, err error) {
-	indexFilePath := np.IndexFile
-	if indexFilePath == "" {
-		indexFilePath = "index.toml"
+	return createPackKeeping(np, nil, quiet, indexCreated)
+}
+
+// createPackKeeping is createPack for a pack that is made again over previous (if it isn't nil): the new pack keeps its
+// description, options, export settings and the config files of the pack and of the loader it still has, which the
+// questions of "init" don't ask about. The config files of a loader it no longer has are dropped, and said.
+func createPackKeeping(np NewPack, previous *core.Pack, quiet bool, indexCreated func(indexFile string)) (created bool, err error) {
+	indexFile := np.IndexFile
+	if indexFile == "" {
+		indexFile = "index.toml"
+	}
+	pack := core.Pack{
+		Name:       np.Name,
+		Author:     np.Author,
+		Version:    np.Version,
+		PackFormat: core.CurrentPackFormat,
+		Index: struct {
+			File       string `toml:"file"`
+			HashFormat string `toml:"hash-format"`
+			Hash       string `toml:"hash,omitempty"`
+		}{
+			File: indexFile,
+		},
+		Versions: map[string]string{
+			"minecraft": np.MCVersion,
+		},
+	}
+	if np.Loader != "" && np.Loader != "none" {
+		pack.Versions[np.Loader] = np.LoaderVersion
+	}
+
+	if previous != nil {
+		pack.Description, pack.Options, pack.Export = previous.Description, previous.Options, previous.Export
+		for _, owner := range slices.Sorted(maps.Keys(previous.ConfigFiles)) {
+			if pack.IsConfigOwner(owner) {
+				if pack.ConfigFiles == nil {
+					pack.ConfigFiles = make(map[string][]string)
+				}
+				pack.ConfigFiles[owner] = previous.ConfigFiles[owner]
+			} else if !quiet {
+				ui.Warning.Printf("The config files of %q are dropped, as the new pack has no such mod loader.\n", ui.Printable(owner))
+			}
+		}
+	}
+
+	// The index is next to pack.toml, whatever the working directory is, and must be inside the pack's folder
+	indexFilePath, err := pack.IndexPath()
+	if err != nil {
+		return false, err
 	}
 	_, err = os.Stat(indexFilePath)
 	if os.IsNotExist(err) {
@@ -252,26 +306,6 @@ func createPack(np NewPack, quiet bool, indexCreated func(indexFile string)) (cr
 		if err := os.WriteFile(categoriesPath, []byte(core.DefaultFileCategories), 0o644); err != nil {
 			return false, fmt.Errorf("Error creating %s: %s", core.FileCategoriesFile, err)
 		}
-	}
-
-	pack := core.Pack{
-		Name:       np.Name,
-		Author:     np.Author,
-		Version:    np.Version,
-		PackFormat: core.CurrentPackFormat,
-		Index: struct {
-			File       string `toml:"file"`
-			HashFormat string `toml:"hash-format"`
-			Hash       string `toml:"hash,omitempty"`
-		}{
-			File: indexFilePath,
-		},
-		Versions: map[string]string{
-			"minecraft": np.MCVersion,
-		},
-	}
-	if np.Loader != "" && np.Loader != "none" {
-		pack.Versions[np.Loader] = np.LoaderVersion
 	}
 
 	index, err := pack.LoadIndex()
@@ -317,21 +351,16 @@ func init() {
 	}
 }
 
-// stdinReader is shared across all initReadValue calls. A fresh bufio.Reader per call would
-// read ahead into its own internal buffer and discard whatever it didn't consume as a line,
-// silently dropping already-typed or piped-in answers to later prompts.
-var stdinReader = bufio.NewReader(os.Stdin)
-
+// initReadValue asks for a line, from the reader every prompt shares (see cmdshared.ReadLine), and returns def if it is
+// empty. The last line of piped input needn't end in a newline; having nothing at all to read ends the command.
 func initReadValue(prompt string, def string) string {
 	fmt.Print(ui.Prompt(prompt))
-	value, err := stdinReader.ReadString('\n')
-	if err != nil {
-		ui.Error.Printf("Error reading input: %s\n", err)
+	value, err := cmdshared.ReadLine()
+	if err != nil && (!errors.Is(err, io.EOF) || value == "") {
+		ui.Error.For(os.Stderr).Printf("Error reading input: %s\n", err)
 		os.Exit(1)
 	}
-	// Trims both CR and LF
-	value = strings.TrimSpace(strings.TrimRight(value, "\r\n"))
-	if len(value) > 0 {
+	if value = strings.TrimSpace(value); value != "" {
 		return value
 	}
 	return def
@@ -346,6 +375,6 @@ func initReadValidValue(prompt string, def string, isValid func(string) bool, in
 		if isValid(value) {
 			return value
 		}
-		ui.Error.Println(invalidMsg(value))
+		ui.Error.For(os.Stderr).Println(invalidMsg(value))
 	}
 }

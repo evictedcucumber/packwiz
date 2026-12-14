@@ -153,3 +153,24 @@ func TestInitWhereAPackIsDoesNotAskAnything(t *testing.T) {
 		t.Errorf("reportExistingPack() = %v and %q, want the index made", ok, out)
 	}
 }
+
+func TestCheckExistingPackReportsAnIndexOutsideThePack(t *testing.T) {
+	makeCheckedPack(t)
+	outside := t.TempDir() + "/index.toml"
+	data, err := os.ReadFile("pack.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("pack.toml", []byte(strings.Replace(string(data), `file = "index.toml"`, `file = "`+outside+`"`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := CheckExistingPack(true)
+
+	if err != nil || len(result.Errors) != 1 || !strings.Contains(result.Errors[0], "index file") || len(result.Created) != 0 {
+		t.Errorf("CheckExistingPack() = %+v, %v, want an error about the index file and nothing made", result, err)
+	}
+	if _, err := os.Stat(outside); err == nil {
+		t.Errorf("an index was created at %q", outside)
+	}
+}

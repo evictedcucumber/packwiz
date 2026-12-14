@@ -2,8 +2,10 @@ package cmd
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/internal/ui"
@@ -22,8 +24,9 @@ type InitCheck struct {
 }
 
 // CheckExistingPack checks the pack in the current directory and creates the index file it names if that is missing,
-// as "packwiz init" does when there is a pack already. It never changes what pack.toml says, except to record the hash of
-// an index it made, and it doesn't look at the mods. With quiet, nothing is printed, not even the progress of the refresh
+// as "packwiz init" does when there is a pack already. It only changes pack.toml to record the hash of an index it made,
+// which writes the file again from what packwiz knows of it (comments and formatting are lost); otherwise the pack is
+// left as it is. It doesn't look at the mods. With quiet, nothing is printed, not even the progress of the refresh
 // of an index that is made. The error is for a failure to read or write, where Errors are for what is wrong with the
 // files.
 func CheckExistingPack(quiet bool) (InitCheck, error) {
@@ -48,15 +51,16 @@ func CheckExistingPack(quiet bool) (InitCheck, error) {
 	if pack.Name == "" {
 		result.Warnings = append(result.Warnings, packFile+" has no name (name)")
 	}
-	for owner := range pack.ConfigFiles {
+	for _, owner := range slices.Sorted(maps.Keys(pack.ConfigFiles)) {
 		if !pack.IsConfigOwner(owner) {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s has config files for %q, which is neither the pack nor a mod loader it has", packFile, owner))
 		}
 	}
 
-	indexPath := pack.Index.File
-	if !filepath.IsAbs(indexPath) {
-		indexPath = filepath.Join(filepath.Dir(packFile), filepath.FromSlash(indexPath))
+	indexPath, err := pack.IndexPath()
+	if err != nil {
+		result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", packFile, err))
+		return result, nil
 	}
 	_, err = os.Stat(indexPath)
 	switch {
@@ -124,10 +128,10 @@ func reportExistingPack() bool {
 		ui.Warning.Println(warning)
 	}
 	for _, problem := range result.Errors {
-		ui.Error.Println(problem)
+		ui.Error.For(os.Stderr).Println(problem)
 	}
 	if err != nil {
-		ui.Error.Println(err)
+		ui.Error.For(os.Stderr).Println(err)
 		return false
 	}
 	if len(result.Errors) > 0 {
