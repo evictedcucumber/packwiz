@@ -3,6 +3,7 @@ package cmdshared
 import (
 	"encoding/json"
 	"github.com/evictedcucumber/packwiz/core"
+	"io"
 	"sort"
 	"time"
 )
@@ -14,9 +15,6 @@ type McVersionManifest struct {
 	} `json:"latest"`
 	Versions []struct {
 		ID          string    `json:"id"`
-		Type        string    `json:"type"`
-		URL         string    `json:"url"`
-		Time        time.Time `json:"time"`
 		ReleaseTime time.Time `json:"releaseTime"`
 	} `json:"versions"`
 }
@@ -31,12 +29,12 @@ func (m McVersionManifest) IsValid(version string) bool {
 }
 
 func GetValidMCVersions() (McVersionManifest, error) {
-	res, err := core.GetWithUA("https://launchermeta.mojang.com/mc/game/version_manifest.json", "application/json")
+	res, err := core.GetOKWithUA("https://launchermeta.mojang.com/mc/game/version_manifest.json", "application/json")
 	if err != nil {
 		return McVersionManifest{}, err
 	}
 	defer res.Body.Close()
-	dec := json.NewDecoder(res.Body)
+	dec := json.NewDecoder(io.LimitReader(res.Body, core.MaxMetadataSize))
 	out := McVersionManifest{}
 	err = dec.Decode(&out)
 	if err != nil {
