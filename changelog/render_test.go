@@ -290,3 +290,46 @@ func TestRenderMarkdownFullDocument(t *testing.T) {
 		t.Errorf("RenderMarkdown() =\n%s\nwant\n%s", got, want)
 	}
 }
+
+// describe summarises a change on one line, e.g. "**Sodium** 0.5.7 → 0.5.8 (client)"
+func describe(c Change) string {
+	return describeStyled(c, style{})
+}
+
+func TestCodeSpanCannotBeBrokenOutOf(t *testing.T) {
+	tests := map[string]string{
+		"config/a.json":    "`config/a.json`",
+		"a`b":              "``a`b``",
+		"`x`":              "`` `x` ``",
+		"a``b`c":           "```a``b`c```",
+		"a\n\nBREAKING: x": "`a BREAKING: x`",
+	}
+	for path, want := range tests {
+		if got := codeSpan(path); got != want {
+			t.Errorf("codeSpan(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestMarkdownEscapingKeepsTextOnOneLine(t *testing.T) {
+	if got := escapeMarkdown("a\n\n# heading\r\nb"); strings.ContainsAny(got, "\r\n") {
+		t.Errorf("escapeMarkdown() = %q, want no line breaks", got)
+	}
+	got := describe(Change{Kind: FileAdded, Path: "x`\n- injected"})
+	if strings.Contains(got, "\n") {
+		t.Errorf("describe() = %q, want one line", got)
+	}
+}
+
+func TestAReleaseHeadingCannotBeBrokenByTheHistoryFile(t *testing.T) {
+	r := Release{Version: "1.0.0\n# Injected", Date: "2024-01-01\n- [x](y)", Bump: BumpNone}
+	for name, got := range map[string]string{"changelog": RenderRelease(r), "server": renderServerReleases([]Release{r})} {
+		heading, _, _ := strings.Cut(strings.TrimLeft(got, "\n"), "\n")
+		if want := `## 1.0.0 # Injected - 2024-01-01 - \[x\](y)`; heading != want {
+			t.Errorf("%s heading = %q, want %q", name, heading, want)
+		}
+		if strings.Contains(got, "\n# Injected") {
+			t.Errorf("%s: a line break in the version started a new line:\n%s", name, got)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package changelog
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -128,9 +129,11 @@ func saveMarkdown() ([]string, error) {
 	}
 	unreleased, err := unreleasedChanges(history)
 	if err != nil {
-		return nil, err
+		// The releases are what the file is for; not being able to list what is still to come mustn't stop it being written
+		notice.Warnf("Not listing unreleased changes: %v.", err)
+		unreleased = nil
 	}
-	if err := writeFileAtomic(markdownPath(), []byte(RenderMarkdownWithUnreleased(history.Releases, unreleased))); err != nil {
+	if err := core.WriteFileAtomic(markdownPath(), []byte(RenderMarkdownWithUnreleased(history.Releases, unreleased))); err != nil {
 		return nil, fmt.Errorf("failed to write %s: %w", MarkdownFile, err)
 	}
 	paths := []string{markdownPath()}
@@ -220,8 +223,7 @@ func LoadPreview(since, version string) (Preview, error) {
 		return Preview{}, err
 	}
 	for _, n := range notices {
-		// A pack that isn't in a repository is said by Reason
-		if n.Level != notice.Muted && n.Text != notReadingLog(errors.New(preview.Reason)) {
+		if n.Level != notice.Muted {
 			preview.Notices = append(preview.Notices, n.Text)
 		}
 	}
@@ -238,7 +240,6 @@ func loadPreview(since, version string) (Preview, error) {
 	preview := Preview{InRepository: err == nil}
 	switch {
 	case errors.Is(err, ErrNoRepository):
-		notice.Infof("%s", notReadingLog(err))
 		preview.Reason = err.Error()
 		repo = nil
 	case err != nil:
@@ -262,7 +263,7 @@ func loadPreview(since, version string) (Preview, error) {
 	}
 	preview.HasChanges, preview.Release = true, release
 	if preview.release.hasLast && p.pack.Version != "" && p.pack.Version != preview.release.last {
-		preview.release.packVersionNote = fmt.Sprintf("Note: pack.toml has version %s, but the last release was %s; using the last release as the base.", p.pack.Version, preview.release.last)
+		preview.release.packVersionNote = packVersionNote(p.pack.Version, preview.release.last)
 		preview.Notes = append(preview.Notes, preview.release.packVersionNote)
 	}
 	return preview, nil
@@ -274,6 +275,9 @@ func runPreview(since string) error {
 	preview, err := loadPreview(since, "")
 	if err != nil {
 		return err
+	}
+	if !preview.InRepository {
+		notice.Infof("%s", notReadingLog(errors.New(preview.Reason)))
 	}
 	if !preview.HasChanges {
 		ui.Info.Println(preview.NoChanges)
@@ -370,7 +374,7 @@ func makeRelease(versionOverride, since string, hooks releaseHooks) (Release, bo
 			if err := p.save(p.history); err != nil {
 				return Release{}, false, fmt.Errorf("failed to update the changelog: %w", err)
 			}
-			notice.Successf("Updated %d %s in the changelog.", p.upgraded, plural(p.upgraded, "line"))
+			notice.Successf("Updated %d %s in the changelog.", p.upgraded, Plural(p.upgraded, "line"))
 		}
 		return Release{}, false, nil
 	}
@@ -475,6 +479,13 @@ func loadPending(repo Repository, strict bool, since string, withPending bool) (
 		inRepo: repo != nil, upgraded: upgraded,
 	}
 
+	// Before the log, so a commit made in between is read by the next release rather than lost
+	if repo != nil && !withPending {
+		if p.head, err = repo.Head(); err != nil {
+			return pending{}, err
+		}
+	}
+
 	switch _, released := history.Latest(); {
 	case !released:
 		// The first release describes the pack as it is. Its history begins with whatever was committed first, which
@@ -501,11 +512,6 @@ func loadPending(repo Repository, strict bool, since string, withPending bool) (
 		p.changes = ChangesFromCommits(commits)
 	}
 
-	if repo != nil && !withPending {
-		if p.head, err = repo.Head(); err != nil {
-			return pending{}, err
-		}
-	}
 	return p, nil
 }
 
@@ -607,13 +613,17 @@ func (p pending) firstVersion(override *Version) (Version, error) {
 	return v, nil
 }
 
+func packVersionNote(packVersion, lastRelease string) string {
+	return fmt.Sprintf("Note: pack.toml has version %s, but the last release was %s; using the last release as the base.", packVersion, lastRelease)
+}
+
 // describe is what the text of a release needs to know of what is pending.
 func (p pending) describe() releasePlan {
 	plan := releasePlan{}
 	if last, ok := p.history.Latest(); ok {
 		plan.last, plan.hasLast = last.Version, true
 		if p.pack.Version != "" && p.pack.Version != last.Version {
-			plan.packVersionNote = fmt.Sprintf("Note: pack.toml has version %s, but the last release was %s; using the last release as the base.", p.pack.Version, last.Version)
+			plan.packVersionNote = packVersionNote(p.pack.Version, last.Version)
 		}
 	}
 	return plan
@@ -654,7 +664,26 @@ func (p pending) apply(release Release) error {
 // save writes pack.toml and the release history, and without a repository the versions that were found and the index.
 // The history file is written last because it is what marks a release as made: if any earlier step fails, running the
 // release again works out and redoes the same release rather than skipping it.
-func (p pending) save(history History) error {
+//
+// A failure part way puts back the files it had already written, as with a repository the pack then has changes that
+// aren't committed, which a release refuses to go ahead with, so it couldn't be run again.
+func (p pending) save(history History) (err error) {
+	packFile := viper.GetString("pack-file")
+	files := []string{packFile, filepath.Join(filepath.Dir(packFile), p.pack.Index.File), markdownPath(), serverMarkdownPath()}
+	if !p.inRepo {
+		// RecordVersions rewrites the metadata files of the mods whose versions were found
+		for modPath := range p.versions {
+			files = append(files, p.index.ResolveIndexPath(modPath))
+		}
+	}
+	restore := backUp(files...)
+	defer func() {
+		if err != nil {
+			if restoreErr := restore(); restoreErr != nil {
+				err = errors.Join(err, fmt.Errorf("couldn't put the files back as they were: %w", restoreErr))
+			}
+		}
+	}()
 	if !p.inRepo {
 		// Nothing has committed these, as it does with a repository. The index was refreshed to find the changes being
 		// released, and consumers of the pack (which see the pack.toml version) need it to match.
@@ -671,11 +700,36 @@ func (p pending) save(history History) error {
 	if err := p.pack.Write(); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(markdownPath(), []byte(RenderMarkdown(history.Releases))); err != nil {
+	if err := core.WriteFileAtomic(markdownPath(), []byte(RenderMarkdown(history.Releases))); err != nil {
 		return err
 	}
 	if _, err := writeServerMarkdown(history.Releases, nil); err != nil {
 		return err
 	}
 	return history.Write(historyPath())
+}
+
+// backUp reads the files, which needn't exist, and returns a function that puts them back as they were.
+func backUp(paths ...string) (restore func() error) {
+	type saved struct {
+		path   string
+		data   []byte
+		exists bool
+	}
+	var files []saved
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		files = append(files, saved{path, data, err == nil})
+	}
+	return func() error {
+		var errs []error
+		for _, f := range files {
+			if f.exists {
+				errs = append(errs, core.WriteFileAtomic(f.path, f.data))
+			} else if err := os.Remove(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
+			}
+		}
+		return errors.Join(errs...)
+	}
 }

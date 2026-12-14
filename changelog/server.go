@@ -55,7 +55,7 @@ func renderServerReleases(releases []Release) string {
 		r.Changes = serverChanges(r.Changes)
 		b.WriteString("\n")
 		if len(r.Changes) == 0 && !r.IsInitial() {
-			b.WriteString("## " + r.Version + " - " + r.Date + "\n\nNothing in this release changes the server.\n")
+			b.WriteString(releaseHeading(r) + "\n\nNothing in this release changes the server.\n")
 			continue
 		}
 		b.WriteString(RenderRelease(r))
@@ -85,7 +85,7 @@ func writeServerMarkdown(releases []Release, unreleased []Change) (bool, error) 
 	if !HasServerPack(packRoot()) {
 		return false, nil
 	}
-	if err := writeFileAtomic(serverMarkdownPath(), []byte(RenderServerMarkdown(releases, unreleased))); err != nil {
+	if err := core.WriteFileAtomic(serverMarkdownPath(), []byte(RenderServerMarkdown(releases, unreleased))); err != nil {
 		return false, fmt.Errorf("failed to write %s: %w", ServerMarkdownFile, err)
 	}
 	return true, nil

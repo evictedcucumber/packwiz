@@ -2,6 +2,7 @@ package changelog
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -248,5 +249,39 @@ func TestSaveMarkdownSaysWhenItCannotListWhatIsNotReleased(t *testing.T) {
 	joined := strings.Join(notices, "\n")
 	if !strings.Contains(joined, "Not listing unreleased changes") {
 		t.Errorf("the notices are %q, want one that says what couldn't be listed", notices)
+	}
+}
+
+func TestSaveMarkdownStillWritesWhenTheUnreleasedChangesCannotBeRead(t *testing.T) {
+	repo := releasedOnce(t)
+	repo.commits = nil // so that reading the repository fails
+	if err := os.Remove(MarkdownFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+
+	var notices []string
+	var err error
+	cmdtest.CaptureStdout(t, func() { _, notices, err = SaveMarkdown() })
+	if err != nil {
+		t.Fatalf("SaveMarkdown() returned error: %v", err)
+	}
+	if !strings.Contains(strings.Join(notices, "\n"), "Not listing unreleased changes") {
+		t.Errorf("the notices are %q, want one that says what couldn't be listed", notices)
+	}
+	if !strings.Contains(readFile(t, MarkdownFile), "1.0.0") {
+		t.Errorf("the changelog was written without its releases:\n%s", readFile(t, MarkdownFile))
+	}
+}
+
+func TestHeadIsReadBeforeTheLog(t *testing.T) {
+	repo := releasedOnce(t)
+	repo.commit("feat(mods): add Lithium 0.12.0 (server)")
+	writeMod(t, "Lithium", core.ServerSide, "0.12.0")
+	repo.events = nil
+	// A preview doesn't read Head; a release does
+	release(t, "")
+	head, log := slices.Index(repo.events, "Head"), slices.Index(repo.events, "Log")
+	if head < 0 || log < 0 || head > log {
+		t.Errorf("events = %v, want Head read, and before Log so a commit made in between isn't skipped", repo.events)
 	}
 }

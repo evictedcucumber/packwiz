@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/internal/ui"
@@ -88,7 +89,13 @@ func RenderRelease(r Release) string {
 }
 
 func renderRelease(r Release, st style) string {
-	return renderChanges(fmt.Sprintf("## %s - %s", r.Version, r.Date), r, st)
+	return renderChanges(releaseHeading(r), r, st)
+}
+
+// releaseHeading is a release's heading. Its version and date are read from changelog.toml, which can be edited, so a
+// line break or Markdown in them mustn't change the rest of the file.
+func releaseHeading(r Release) string {
+	return fmt.Sprintf("## %s - %s", escapeMarkdown(r.Version), escapeMarkdown(r.Date))
 }
 
 // renderChanges renders a release's changes under the given heading. Changes that aren't released yet use it with a
@@ -175,34 +182,30 @@ func initialSummary(changes []Change) string {
 
 	var parts []string
 	if mods > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s", mods, plural(mods, "mod")))
+		parts = append(parts, fmt.Sprintf("%d %s", mods, Plural(mods, "mod")))
 	}
 	if files > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s", files, plural(files, "config file")))
+		parts = append(parts, fmt.Sprintf("%d %s", files, Plural(files, "config file")))
 	}
 	return strings.Join(parts, " and ")
 }
 
-func plural(n int, noun string) string {
+// Plural is noun in the plural unless n is 1.
+func Plural(n int, noun string) string {
 	if n == 1 {
 		return noun
 	}
 	return noun + "s"
 }
 
-// describe summarises a change on one line, e.g. "**Sodium** 0.5.7 → 0.5.8 (client)"
-func describe(c Change) string {
-	return describeStyled(c, style{})
-}
-
 func describeStyled(c Change, st style) string {
 	switch c.Kind {
 	case FileAdded:
-		return "Added " + st.code("`"+c.Path+"`")
+		return "Added " + st.code(codeSpan(c.Path))
 	case FileChanged:
-		return "Changed " + st.code("`"+c.Path+"`")
+		return "Changed " + st.code(codeSpan(c.Path))
 	case FileRemoved:
-		return "Removed " + st.code("`"+c.Path+"`")
+		return "Removed " + st.code(codeSpan(c.Path))
 	case Note:
 		text := escapeMarkdown(c.Text)
 		if c.Scope != "" && c.Scope != "config" {
@@ -245,5 +248,29 @@ var markdownEscaper = strings.NewReplacer(
 
 // escapeMarkdown stops a mod's name or version, which come from whoever published it, from being read as formatting.
 func escapeMarkdown(s string) string {
-	return markdownEscaper.Replace(s)
+	return markdownEscaper.Replace(oneLine(s))
+}
+
+// oneLine is s with every run of whitespace and control characters, line breaks among them, replaced by one space.
+func oneLine(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+}
+
+// codeSpan is s as Markdown code, which it can't break out of: the backticks around it are more than any run in it.
+func codeSpan(s string) string {
+	s = oneLine(s)
+	longest, run := 0, 0
+	for _, r := range s {
+		if r == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", longest+1)
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		s = " " + s + " "
+	}
+	return fence + s + fence
 }

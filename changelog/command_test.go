@@ -576,7 +576,7 @@ func writeLegacyHistory(t *testing.T, src *cmdtest.VersionSource) {
 	if err := h.Write(historyPath()); err != nil {
 		t.Fatalf("failed to write history: %v", err)
 	}
-	if err := writeFileAtomic(markdownPath(), []byte(RenderMarkdown(h.Releases))); err != nil {
+	if err := core.WriteFileAtomic(markdownPath(), []byte(RenderMarkdown(h.Releases))); err != nil {
 		t.Fatalf("failed to write changelog: %v", err)
 	}
 	// A source is registered, so versions can be looked up
@@ -969,4 +969,26 @@ func TestSaveListsUnreleasedChanges(t *testing.T) {
 	if !strings.Contains(string(got)[unreleased:released], "Lithium") {
 		t.Errorf("Unreleased doesn't list Lithium:\n%s", got)
 	}
+}
+
+func TestAReleaseThatFailsToSaveLeavesTheFilesAsTheyWere(t *testing.T) {
+	repo := releasedOnce(t)
+	repo.commit("feat(mods)!: add Lithium 0.12.0 (server)")
+	writeMod(t, "Lithium", core.ServerSide, "0.12.0")
+	// pack.toml is written before the changelog, so a directory in the changelog's place fails the release after
+	// pack.toml has changed (the history file can't be the one, as it is read first)
+	if err := os.Remove(MarkdownFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(MarkdownFile, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := releaseFiles(t)
+
+	var err error
+	cmdtest.CaptureStdout(t, func() { _, _, err = RunRelease("", "") })
+	if err == nil {
+		t.Fatal("RunRelease() succeeded, want the failure to write the changelog")
+	}
+	requireUnchanged(t, before)
 }
