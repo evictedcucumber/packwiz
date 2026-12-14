@@ -18,7 +18,17 @@ This fork does not currently publish prebuilt binaries, so install from source:
 1. Install Go 1.26 or newer from https://golang.org/dl/
 2. Run `go install github.com/evictedcucumber/packwiz@latest`
 
-Alternatively, if you use Nix, a flake is provided (see [flake.nix](flake.nix)).
+Alternatively, if you use Nix, a flake is provided (see [flake.nix](flake.nix)): `nix build` builds `./result/bin/packwiz`, and `nix run` runs it.
+
+## Quick start
+
+In an empty folder:
+
+```sh
+packwiz init                        # create the pack
+packwiz mr add <url or slug>        # add a mod from Modrinth, with its dependencies
+packwiz mr export                   # write a .mrpack
+```
 
 ## Usage
 
