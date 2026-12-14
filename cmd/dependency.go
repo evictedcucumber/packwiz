@@ -1,63 +1,18 @@
 package cmd
 
 import (
-	"os"
-
 	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/internal/ui"
 	"github.com/spf13/cobra"
 )
 
 func markModAsDependency(args []string, isDependency bool) {
-	ui.Muted.Println("Loading modpack...")
-	pack, err := core.LoadPack()
-	if err != nil {
-		ui.Error.Println(err)
-		os.Exit(1)
-	}
-	index, err := pack.LoadIndex()
-	if err != nil {
-		ui.Error.Println(err)
-		os.Exit(1)
-	}
-	modPath := findMod(index, args[0])
-	modData, err := core.LoadMod(modPath)
-	if err != nil {
-		ui.Error.Println(err)
-		os.Exit(1)
-	}
-	modData.AddedAsDependency = isDependency
-	format, hash, err := modData.Write()
-	if err != nil {
-		ui.Error.Println(err)
-		os.Exit(1)
-	}
-	err = index.RefreshFileWithHash(modPath, format, hash, true)
-	if err != nil {
-		ui.Error.Println(err)
-		os.Exit(1)
-	}
-	err = index.Write()
-	if err != nil {
-		ui.Error.Println(err)
-		os.Exit(1)
-	}
-	err = pack.UpdateIndexHash()
-	if err != nil {
-		ui.Error.Println(err)
-		os.Exit(1)
-	}
-	err = pack.Write()
-	if err != nil {
-		ui.Error.Println(err)
-		os.Exit(1)
-	}
-
+	name := editMod(args[0], func(m *core.Mod) { m.AddedAsDependency = isDependency })
 	message := "marked as a dependency"
 	if !isDependency {
 		message = "marked as a main mod"
 	}
-	ui.Success.Printf("%s %s successfully!\n", ui.Bold.Sprint(args[0]), message)
+	ui.Success.Printf("%s %s successfully!\n", ui.Bold.Sprint(name), message)
 }
 
 var MarkDependencyCmd = &cobra.Command{

@@ -8,56 +8,44 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func pinMod(args []string, pinned bool) {
+// editMod finds the mod ref names, changes it with edit and saves it, the index and the pack, so that the index hash
+// follows the change. It returns the mod's name, and ends the command with the reason if anything goes wrong.
+func editMod(ref string, edit func(*core.Mod)) string {
 	ui.Muted.Println("Loading modpack...")
 	pack, err := core.LoadPack()
 	if err != nil {
-		ui.Error.Println(err)
+		ui.Error.For(os.Stderr).Println(err)
 		os.Exit(1)
 	}
 	index, err := pack.LoadIndex()
 	if err != nil {
-		ui.Error.Println(err)
+		ui.Error.For(os.Stderr).Println(err)
 		os.Exit(1)
 	}
-	modPath := findMod(index, args[0])
-	modData, err := core.LoadMod(modPath)
+	mod, err := core.LoadMod(findMod(index, ref))
 	if err != nil {
-		ui.Error.Println(err)
+		ui.Error.For(os.Stderr).Println(err)
 		os.Exit(1)
 	}
-	modData.Pin = pinned
-	format, hash, err := modData.Write()
-	if err != nil {
-		ui.Error.Println(err)
+	edit(&mod)
+	if err := index.SaveMod(&mod); err != nil {
+		ui.Error.For(os.Stderr).Println(err)
 		os.Exit(1)
 	}
-	err = index.RefreshFileWithHash(modPath, format, hash, true)
-	if err != nil {
-		ui.Error.Println(err)
+	if err := pack.SaveIndex(index); err != nil {
+		ui.Error.For(os.Stderr).Println(err)
 		os.Exit(1)
 	}
-	err = index.Write()
-	if err != nil {
-		ui.Error.Println(err)
-		os.Exit(1)
-	}
-	err = pack.UpdateIndexHash()
-	if err != nil {
-		ui.Error.Println(err)
-		os.Exit(1)
-	}
-	err = pack.Write()
-	if err != nil {
-		ui.Error.Println(err)
-		os.Exit(1)
-	}
+	return ui.Printable(mod.Name)
+}
 
+func pinMod(args []string, pinned bool) {
+	name := editMod(args[0], func(m *core.Mod) { m.Pin = pinned })
 	message := "pinned"
 	if !pinned {
 		message = "unpinned"
 	}
-	ui.Success.Printf("%s %s successfully!\n", ui.Bold.Sprint(args[0]), message)
+	ui.Success.Printf("%s %s successfully!\n", ui.Bold.Sprint(name), message)
 }
 
 var PinCmd = &cobra.Command{

@@ -14,7 +14,7 @@ func TestPinCmdSetsPinFlag(t *testing.T) {
 	out := cmdtest.CaptureStdout(t, func() {
 		PinCmd.Run(PinCmd, []string{"alpha"})
 	})
-	if !strings.Contains(out, "alpha pinned successfully!") {
+	if !strings.Contains(out, "Alpha Mod pinned successfully!") {
 		t.Errorf("output = %q, want a success message", out)
 	}
 
@@ -37,7 +37,7 @@ func TestUnpinCmdClearsPinFlag(t *testing.T) {
 	out := cmdtest.CaptureStdout(t, func() {
 		UnpinCmd.Run(UnpinCmd, []string{"alpha"})
 	})
-	if !strings.Contains(out, "alpha unpinned successfully!") {
+	if !strings.Contains(out, "Alpha Mod unpinned successfully!") {
 		t.Errorf("output = %q, want a success message", out)
 	}
 

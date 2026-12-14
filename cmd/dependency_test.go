@@ -15,7 +15,7 @@ func TestMarkDependencyCmd(t *testing.T) {
 	out := cmdtest.CaptureStdout(t, func() {
 		MarkDependencyCmd.Run(MarkDependencyCmd, []string{"gamma"})
 	})
-	if !strings.Contains(out, "gamma marked as a dependency successfully!") {
+	if !strings.Contains(out, "Gamma Mod marked as a dependency successfully!") {
 		t.Errorf("output = %q, want a success message", out)
 	}
 
@@ -35,7 +35,7 @@ func TestUnmarkDependencyCmd(t *testing.T) {
 	out := cmdtest.CaptureStdout(t, func() {
 		UnmarkDependencyCmd.Run(UnmarkDependencyCmd, []string{"beta"})
 	})
-	if !strings.Contains(out, "beta marked as a main mod successfully!") {
+	if !strings.Contains(out, "Beta Mod marked as a main mod successfully!") {
 		t.Errorf("output = %q, want a success message", out)
 	}
 
