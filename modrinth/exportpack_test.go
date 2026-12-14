@@ -5,6 +5,7 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"slices"
@@ -134,21 +135,70 @@ func TestExportStoresFilesThatAreNotOnAllowedDomainsInThePackItself(t *testing.T
 	}
 }
 
-func TestExportGoesOnWithoutAFileThatFailsToDownloadAndSaysSo(t *testing.T) {
-	pack, index := exportablePack(t, validMod("alpha"), validMod("beta"))
-	_, _ = pack, index
+func TestExportFailsWhenAFileFailsToDownloadAndLeavesTheLastExportAlone(t *testing.T) {
+	exportablePack(t, validMod("alpha"), validMod("beta"), validMod("gamma"))
 	httpmock.RegisterResponder("GET", "https://cdn.modrinth.com/data/beta/versions/v1/beta.jar", httpmock.NewStringResponder(500, ""))
-	output := t.TempDir() + "/pack.mrpack"
+	httpmock.RegisterResponder("GET", "https://cdn.modrinth.com/data/gamma/versions/v1/gamma.jar", httpmock.NewStringResponder(404, ""))
+	folder := t.TempDir()
+	output := folder + "/pack.mrpack"
+	writeTestFile(t, output, "the last export")
 
 	result, err := Export(ExportOptions{Output: output, RestrictDomains: true}, nil)
+	if err == nil {
+		t.Fatalf("Export() = %+v, want an error", result)
+	}
+	for _, want := range []string{"2 files couldn't be added", "Download of beta (beta.jar) failed", "Download of gamma (gamma.jar) failed"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Export() returned %q, want it to say %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "alpha") {
+		t.Errorf("Export() returned %q, which lists the file that downloaded", err)
+	}
+	if got, _ := os.ReadFile(output); string(got) != "the last export" {
+		t.Errorf("the last export is %q, want it left as it was", got)
+	}
+	if entries, _ := os.ReadDir(folder); len(entries) != 1 {
+		t.Errorf("the folder has %d files, want only the last export (nothing half written)", len(entries))
+	}
+}
+
+func TestExportServerPackFailsWhenAFileFailsToDownloadAndWritesNothing(t *testing.T) {
+	exportablePack(t, validMod("alpha"), validMod("beta"))
+	httpmock.RegisterResponder("GET", "https://cdn.modrinth.com/data/beta/versions/v1/beta.jar", httpmock.NewStringResponder(500, ""))
+	output := t.TempDir() + "/server.zip"
+
+	if _, err := Export(ExportOptions{Output: output, Server: true}, nil); err == nil || !strings.Contains(err.Error(), "beta") {
+		t.Errorf("Export() returned %v, want an error that lists beta", err)
+	}
+	if _, err := os.Stat(output); !os.IsNotExist(err) {
+		t.Errorf("the server pack is there anyway (%v)", err)
+	}
+}
+
+func TestExportFailsAndLeavesNothingWhenTheManualDownloadsHookFails(t *testing.T) {
+	exportablePack(t, validMod("alpha"))
+	pack, err := core.LoadPack()
 	if err != nil {
-		t.Fatalf("Export() returned error: %v", err)
+		t.Fatalf("LoadPack() returned error: %v", err)
 	}
-	if len(result.Files) != 1 || result.Files[0].Name != "alpha" {
-		t.Errorf("the files are %+v, want only the one that downloaded", result.Files)
+	index, err := pack.LoadIndex()
+	if err != nil {
+		t.Fatalf("LoadIndex() returned error: %v", err)
 	}
-	if !strings.Contains(strings.Join(result.Notices, "\n"), "Download of beta (beta.jar) failed") {
-		t.Errorf("the notices are %v, want one that says the download failed", result.Notices)
+	mods, err := index.LoadAllMods()
+	if err != nil {
+		t.Fatalf("LoadAllMods() returned error: %v", err)
+	}
+	folder := t.TempDir()
+	hooks := exportHooks{manual: func(core.DownloadSession) error { return errors.New("1 files have to be downloaded by hand") }}
+	for _, options := range []ExportOptions{{Output: folder + "/pack.mrpack"}, {Output: folder + "/server.zip", Server: true}} {
+		if _, err := exportWith(pack, &index, mods, options, hooks); err == nil || !strings.Contains(err.Error(), "by hand") {
+			t.Errorf("exportWith(%+v) returned %v, want the hook's error", options, err)
+		}
+	}
+	if entries, _ := os.ReadDir(folder); len(entries) != 0 {
+		t.Errorf("the folder has %d files, want none", len(entries))
 	}
 }
 

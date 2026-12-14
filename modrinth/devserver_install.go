@@ -1,19 +1,26 @@
 package modrinth
 
 import (
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
 	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/internal/notice"
+	"github.com/evictedcucumber/packwiz/internal/ui"
 )
 
 // neoForgeMaven is where NeoForge's installers are downloaded from
@@ -27,12 +34,19 @@ type loaderServer struct {
 	installer string
 }
 
+// loaderVersionPattern is what a version of the mod loader may be written as. It ends up in a folder name and in URLs, so it
+// can't have a separator or anything else that means more than itself.
+var loaderVersionPattern = regexp.MustCompile(`^[0-9A-Za-z.+_-]+$`)
+
 // serverOf is the server of the pack's mod loader. Only NeoForge has one, as it is the only mod loader there is: for
 // Minecraft 1.20.1 it is released as "forge", with versions written "1.20.1-47.1.106", where the pack records "47.1.106".
 func serverOf(pack core.Pack) (loaderServer, error) {
 	version, ok := pack.Versions["neoforge"]
 	if !ok || version == "" {
 		return loaderServer{}, errors.New("the pack has no mod loader to run a server of: pack.toml has no NeoForge version")
+	}
+	if !loaderVersionPattern.MatchString(version) || version == "." || version == ".." {
+		return loaderServer{}, fmt.Errorf("pack.toml's NeoForge version %q isn't one: it can only have letters, digits and . + _ -", ui.Printable(version))
 	}
 	mc, err := pack.GetMCVersion()
 	if err != nil {
@@ -47,7 +61,7 @@ func serverOf(pack core.Pack) (loaderServer, error) {
 	}
 	return loaderServer{
 		name:      artifact + "-" + version,
-		installer: neoForgeMaven + artifact + "/" + version + "/" + artifact + "-" + version + "-installer.jar",
+		installer: neoForgeMaven + artifact + "/" + url.PathEscape(version) + "/" + artifact + "-" + url.PathEscape(version) + "-installer.jar",
 	}, nil
 }
 
@@ -58,13 +72,18 @@ const installedMarker = ".packwiz-installed"
 const installLog = "installer.log"
 
 // serverCache is the folder in packwiz's cache that the server of a mod loader is installed in, and whether it has been
-// installed in full yet, which is to say whether cachedServer needs java.
+// installed in full yet, which is to say whether cachedServer needs java. The folder is always directly inside the
+// cache's own, as cachedServer deletes it.
 func serverCache(server loaderServer) (dir string, installed bool, err error) {
 	cache, err := core.GetPackwizCache()
 	if err != nil {
 		return "", false, err
 	}
-	dir = filepath.Join(cache, cacheFolder, server.name)
+	root := filepath.Join(cache, cacheFolder)
+	dir = filepath.Join(root, server.name)
+	if rel, err := filepath.Rel(root, dir); err != nil || rel != server.name || !filepath.IsLocal(rel) {
+		return "", false, fmt.Errorf("%q isn't a name that a server can be kept in the cache under", ui.Printable(server.name))
+	}
 	_, statErr := os.Stat(filepath.Join(dir, installedMarker))
 	return dir, statErr == nil, nil
 }
@@ -81,6 +100,14 @@ func cachedServer(server loaderServer, java string) (string, error) {
 	if installed {
 		return dir, nil
 	}
+	path, err := exec.LookPath(java)
+	if err != nil {
+		return "", fmt.Errorf("java is needed to install the %s server (only the first time): install Java, or say where it is with --java: %w", server.name, err)
+	}
+	// The installer is run in the cache, so a relative path would be looked for there
+	if java, err = filepath.Abs(path); err != nil {
+		return "", err
+	}
 
 	// Anything there is what an installer that didn't finish left
 	if err := os.RemoveAll(dir); err != nil {
@@ -91,7 +118,7 @@ func cachedServer(server loaderServer, java string) (string, error) {
 	}
 	notice.Mutedf("Installing the %s server (only the first time)...", server.name)
 	installer := filepath.Join(dir, "installer.jar")
-	if err := download(server.installer, installer); err != nil {
+	if err := downloadInstaller(server.installer, installer); err != nil {
 		return "", fmt.Errorf("failed to download the installer of %s: %w", server.name, err)
 	}
 	log, err := os.Create(filepath.Join(dir, installLog))
@@ -112,20 +139,87 @@ func cachedServer(server loaderServer, java string) (string, error) {
 	return dir, nil
 }
 
-func download(url, dest string) error {
-	resp, err := http.Get(url)
+// checksumKinds are the checksums that Maven publishes beside a file, as the file's URL and the extension, strongest
+// first, with how many hex digits each is.
+var checksumKinds = []struct {
+	extension string
+	digits    int
+	new       func() hash.Hash
+}{
+	{".sha256", 64, sha256.New},
+	{".sha1", 40, sha1.New},
+}
+
+// downloadInstaller downloads the installer to dest and checks it against the checksum that Maven publishes beside it
+// (its SHA-256, or SHA-1 where there is no SHA-256), which it fails without. The checksum comes from the same server, so
+// it finds a download that is damaged or cut short, not a server that is itself not to be trusted.
+func downloadInstaller(installerURL, dest string) error {
+	for _, kind := range checksumKinds {
+		want, found, err := fetchChecksum(installerURL+kind.extension, kind.digits)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		h := kind.new()
+		if err := download(installerURL, dest, h); err != nil {
+			return err
+		}
+		if got := hex.EncodeToString(h.Sum(nil)); got != want {
+			_ = os.Remove(dest)
+			return fmt.Errorf("%s isn't what Maven's %s says it is: it is %s, not %s", installerURL, kind.extension, got, want)
+		}
+		return nil
+	}
+	return fmt.Errorf("%s has no checksum beside it (.sha256 or .sha1) to check it against", installerURL)
+}
+
+// fetchChecksum reads the checksum file at checksumURL: the hex digits, which may be followed by the file's name. found
+// is false if there is no such file.
+func fetchChecksum(checksumURL string, digits int) (sum string, found bool, err error) {
+	resp, err := core.GetHTTPSWithUA(checksumURL, "text/plain")
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return "", false, nil
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return "", false, fmt.Errorf("%s: %s", checksumURL, resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	if err != nil {
+		return "", false, err
+	}
+	fields := strings.Fields(string(body))
+	if len(fields) == 0 {
+		return "", false, fmt.Errorf("%s is empty", checksumURL)
+	}
+	sum = strings.ToLower(fields[0])
+	if raw, err := hex.DecodeString(sum); err != nil || len(raw)*2 != digits {
+		return "", false, fmt.Errorf("%s isn't a checksum of %d digits", checksumURL, digits)
+	}
+	return sum, true, nil
+}
+
+// download saves what is at downloadURL as dest, feeding it to h too if there is one. It fails unless the status is 2xx.
+func download(downloadURL, dest string, h hash.Hash) error {
+	resp, err := core.GetHTTPSOKWithUA(downloadURL, "application/octet-stream")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: %s", url, resp.Status)
-	}
 	out, err := os.Create(dest)
 	if err != nil {
 		return err
 	}
-	if _, err = io.Copy(out, resp.Body); err != nil {
+	var w io.Writer = out
+	if h != nil {
+		w = io.MultiWriter(out, h)
+	}
+	if _, err = io.Copy(w, resp.Body); err != nil {
 		_ = out.Close()
 		return err
 	}

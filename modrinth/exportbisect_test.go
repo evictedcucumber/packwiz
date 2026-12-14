@@ -53,6 +53,13 @@ func bisectFixture(t *testing.T) (installed string) {
 	return dir
 }
 
+// serveInstaller serves the installer at url with the SHA-256 that Maven publishes beside it.
+func serveInstaller(url, content string) {
+	sum := sha256.Sum256([]byte(content))
+	httpmock.RegisterResponder("GET", url, httpmock.NewStringResponder(200, content))
+	httpmock.RegisterResponder("GET", url+".sha256", httpmock.NewStringResponder(200, hex.EncodeToString(sum[:])))
+}
+
 func starterJarSHA256() string {
 	sum := sha256.Sum256([]byte(starterJar))
 	return hex.EncodeToString(sum[:])
@@ -304,7 +311,7 @@ func TestBisectExportInstallsTheServerTheFirstTimeAndThenTakesItFromTheCache(t *
 	if err != nil {
 		t.Fatalf("serverOf() returned error: %v", err)
 	}
-	httpmock.RegisterResponder("GET", server.installer, httpmock.NewStringResponder(200, "the installer"))
+	serveInstaller(server.installer, "the installer")
 	old := serverStarterURL
 	serverStarterURL = "https://example.invalid/server-starter/server.jar"
 	oldSum := serverStarterSHA256
@@ -356,7 +363,7 @@ func TestBisectExportInstallsTheServerTheFirstTimeAndThenTakesItFromTheCache(t *
 func TestBisectExportSaysWhenJavaIsNeededAndNotThere(t *testing.T) {
 	pack, _ := exportablePack(t, validMod("alpha"))
 	server, _ := serverOf(pack)
-	httpmock.RegisterResponder("GET", server.installer, httpmock.NewStringResponder(200, "the installer"))
+	serveInstaller(server.installer, "the installer")
 	output := t.TempDir() + "/bisect.zip"
 	_, err := Export(ExportOptions{Output: output, Bisect: true, Java: "no-such-java"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "--java") || !strings.Contains(err.Error(), "install Java") {
@@ -375,7 +382,7 @@ func TestBisectExportDoesNotKeepAServerThatFailedToInstall(t *testing.T) {
 	pack, _ := exportablePack(t, validMod("alpha"))
 	server, _ := serverOf(pack)
 	// The script fails unless the installer is the one it expects
-	httpmock.RegisterResponder("GET", server.installer, httpmock.NewStringResponder(200, "not the installer"))
+	serveInstaller(server.installer, "not the installer")
 	output := t.TempDir() + "/bisect.zip"
 	if _, err := Export(ExportOptions{Output: output, Bisect: true, Java: java}, nil); err == nil || !strings.Contains(err.Error(), "installer") {
 		t.Errorf("Export() returned %v, want an error that the installer failed", err)
@@ -390,13 +397,13 @@ func TestBisectExportDoesNotKeepAServerThatFailedToInstall(t *testing.T) {
 
 func TestBisectJavaIsTheOneTheVersionOfMinecraftNeeds(t *testing.T) {
 	for mc, want := range map[string]int{
-		"1.20.1": 17, "1.20.2": 17, "1.20.4": 17, "1.20.5": 21, "1.20.6": 21, "1.21": 21, "1.21.1": 21, "1.21.11": 21, "26.1": 25, "26.2.1": 25,
+		"1.20.1": 17, "1.20.2": 17, "1.20.4": 17, "1.20.5": 21, "1.20.6": 21, "1.21": 21, "1.21.1": 21, "1.21.11": 21, "26.1": 25, "26.2.1": 25, "27": 25,
 	} {
 		if got, ok := BisectJava(mc); !ok || got != want {
 			t.Errorf("BisectJava(%q) = %d, %v, want %d", mc, got, ok, want)
 		}
 	}
-	for _, mc := range []string{"", "24w14a", "1.16.5", "x.y"} {
+	for _, mc := range []string{"", "24w14a", "1.16.5", "x.y", "26", "26.0", "26.0.2"} {
 		if got, ok := BisectJava(mc); ok {
 			t.Errorf("BisectJava(%q) = %d, want it unknown", mc, got)
 		}

@@ -9,7 +9,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -55,8 +54,10 @@ func BisectJava(minecraft string) (version int, ok bool) {
 	}
 	major, minor, patch := parts[0], parts[1], parts[2]
 	switch {
-	case major >= 26:
+	case major > 26, major == 26 && minor >= 1:
 		return 25, true
+	case major >= 26:
+		return 0, false
 	case major != 1:
 		return 0, false
 	case minor > 20, minor == 20 && patch >= 5:
@@ -78,7 +79,8 @@ func bisectInstructions(pack core.Pack, fileName string) string {
 	return fmt.Sprintf("On Bisect Hosting: install \"Custom JAR\", upload %s and Unarchive it in the server's root folder, and set the Java version to %s on the Home tab", filepath.Base(fileName), java)
 }
 
-// cachedStarterJar is the Server Starter Jar in packwiz's cache, downloaded on first use.
+// cachedStarterJar is the Server Starter Jar in packwiz's cache, downloaded on first use. A jar in the cache is only used
+// if it is still the release it should be, each time, as it goes in every pack.
 func cachedStarterJar() (string, error) {
 	cache, err := core.GetPackwizCache()
 	if err != nil {
@@ -86,7 +88,7 @@ func cachedStarterJar() (string, error) {
 	}
 	dir := filepath.Join(cache, cacheFolder)
 	jar := filepath.Join(dir, "server-starter-"+serverStarterVersion+".jar")
-	if info, err := os.Stat(jar); err == nil && info.Size() > 0 {
+	if sum, err := fileSHA256(jar); err == nil && sum == serverStarterSHA256 {
 		return jar, nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -100,15 +102,11 @@ func cachedStarterJar() (string, error) {
 	partName := part.Name()
 	_ = part.Close()
 	defer func() { _ = os.Remove(partName) }()
-	if err := download(serverStarterURL, partName); err != nil {
+	h := sha256.New()
+	if err := download(serverStarterURL, partName, h); err != nil {
 		return "", fmt.Errorf("failed to download the Server Starter Jar: %w", err)
 	}
-	if info, err := os.Stat(partName); err != nil || info.Size() == 0 {
-		return "", fmt.Errorf("the Server Starter Jar downloaded from %s is empty", serverStarterURL)
-	}
-	if sum, err := fileSHA256(partName); err != nil {
-		return "", err
-	} else if sum != serverStarterSHA256 {
+	if sum := hex.EncodeToString(h.Sum(nil)); sum != serverStarterSHA256 {
 		return "", fmt.Errorf("the Server Starter Jar downloaded from %s isn't the release it should be: its SHA-256 is %s, not %s", serverStarterURL, sum, serverStarterSHA256)
 	}
 	if err := os.Rename(partName, jar); err != nil {
@@ -131,35 +129,15 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// bisectServer is the cache folder the pack's loader server is installed in, installing it first (which needs java) if it
-// isn't.
-func bisectServer(server loaderServer, java string) (string, error) {
-	_, installed, err := serverCache(server)
-	if err != nil {
-		return "", err
-	}
-	if !installed {
-		path, err := exec.LookPath(java)
-		if err != nil {
-			return "", fmt.Errorf("java is needed to install the %s server, which a Bisect Hosting pack has in it (only the first time): install Java, or say where it is with --java: %w", server.name, err)
-		}
-		// The installer is run in the cache, so a relative path would be looked for there
-		if java, err = filepath.Abs(path); err != nil {
-			return "", err
-		}
-	}
-	return cachedServer(server, java)
-}
-
 // bisectArchive is a zip that a Bisect pack is put in. Each path is in it once, whichever is added first having it, and a
 // script is added as one that is to be run.
 type bisectArchive struct {
-	zip  cmdshared.ZipArchive
+	zip  *cmdshared.ZipArchive
 	have map[string]bool
 }
 
 func newBisectArchive(w *zip.Writer) *bisectArchive {
-	return &bisectArchive{zip: cmdshared.ZipArchive{Writer: w}, have: map[string]bool{}}
+	return &bisectArchive{zip: cmdshared.NewZipArchive(w), have: map[string]bool{}}
 }
 
 // Add puts the file in the archive, unless there is one of that path already, which is left as it is.
@@ -205,7 +183,7 @@ func exportBisectPack(pack core.Pack, index *core.Index, mods []*core.Mod, optio
 	if java == "" {
 		java = "java"
 	}
-	installDir, err := bisectServer(server, java)
+	installDir, err := cachedServer(server, java)
 	if err != nil {
 		return nil, err
 	}
@@ -218,17 +196,15 @@ func exportBisectPack(pack core.Pack, index *core.Index, mods []*core.Mod, optio
 	if fileName == "" {
 		fileName = BisectPackName(pack)
 	}
-	expFile, err := os.Create(fileName)
+	out, err := createOutput(fileName)
 	if err != nil {
-		return nil, fmt.Errorf("Failed to create zip: %s", err.Error())
+		return nil, err
 	}
-	exp := zip.NewWriter(expFile)
-	// What is half written isn't a pack, so it isn't left behind to be mistaken for one
+	exp := zip.NewWriter(out)
+	// What is half written isn't a pack, so it isn't left behind to be mistaken for one, nor replaces a good one
 	defer func() {
 		if err != nil {
-			_ = exp.Close()
-			_ = expFile.Close()
-			_ = os.Remove(fileName)
+			out.discard()
 		}
 	}()
 
@@ -243,8 +219,8 @@ func exportBisectPack(pack core.Pack, index *core.Index, mods []*core.Mod, optio
 	if err = exp.Close(); err != nil {
 		return nil, errors.New("Error writing export file: " + err.Error())
 	}
-	if err = expFile.Close(); err != nil {
-		return nil, errors.New("Error writing export file: " + err.Error())
+	if err = out.commit(); err != nil {
+		return nil, err
 	}
 	return &ExportResult{Path: fileName, Server: true, Bisect: true, Instructions: bisectInstructions(pack, fileName), Files: files}, nil
 }

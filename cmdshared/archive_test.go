@@ -54,7 +54,7 @@ func TestDirArchiveRefusesWhatIsOutsideItsFolder(t *testing.T) {
 func TestZipArchiveAddModeKeepsTheFilesPermissions(t *testing.T) {
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
-	a := ZipArchive{Writer: w}
+	a := NewZipArchive(w)
 	if err := a.AddMode("run.sh", strings.NewReader("echo hi"), 0o755); err != nil {
 		t.Fatalf("AddMode() returned error: %v", err)
 	}
@@ -82,5 +82,38 @@ func TestZipArchiveAddModeKeepsTheFilesPermissions(t *testing.T) {
 				t.Errorf("plain.txt is executable: %v", f.Mode())
 			}
 		}
+	}
+}
+
+func TestZipArchiveRefusesWhatIsOutsideItAndWhatIsInItAlready(t *testing.T) {
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	a := NewZipArchive(w)
+	for _, name := range []string{"../escape.txt", "/etc/x", "a/../../b", "a/../b", "", "dir//x", `a\b`} {
+		if err := a.Add(name, strings.NewReader("x")); err == nil {
+			t.Errorf("Add(%q) returned no error", name)
+		}
+		if err := a.AddMode(name, strings.NewReader("x"), 0o755); err == nil {
+			t.Errorf("AddMode(%q) returned no error", name)
+		}
+	}
+	if err := a.Add("mods/a.jar", strings.NewReader("one")); err != nil {
+		t.Fatalf("Add() returned error: %v", err)
+	}
+	if err := a.Add("mods/a.jar", strings.NewReader("two")); err == nil {
+		t.Error("Add() of a name that is in the archive returned no error")
+	}
+	if err := a.AddMode("mods/a.jar", strings.NewReader("two"), 0o755); err == nil {
+		t.Error("AddMode() of a name that is in the archive returned no error")
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close() returned error: %v", err)
+	}
+	r, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatalf("NewReader() returned error: %v", err)
+	}
+	if len(r.File) != 1 || r.File[0].Name != "mods/a.jar" {
+		t.Errorf("the zip has %d entries, want only mods/a.jar", len(r.File))
 	}
 }

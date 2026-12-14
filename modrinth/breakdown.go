@@ -61,7 +61,12 @@ func breakdown(files []exportedFile) string {
 	if len(files) == 0 {
 		return ""
 	}
-	files = slices.SortedFunc(slices.Values(files), func(a, b exportedFile) int { return strings.Compare(a.path, b.path) })
+	// Names and paths come from the pack, which can be anyone's
+	files = slices.Clone(files)
+	for i := range files {
+		files[i].name, files[i].path = ui.Printable(files[i].name), ui.Printable(files[i].path)
+	}
+	slices.SortFunc(files, func(a, b exportedFile) int { return strings.Compare(a.path, b.path) })
 
 	// Text is padded before it is styled, so that the columns line up with or without colour
 	const clientHeader, serverHeader, sizeHeader = "Client", "Server", "Size"

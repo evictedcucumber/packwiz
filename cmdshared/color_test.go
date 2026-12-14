@@ -48,7 +48,7 @@ func TestPromptYesNoStillReadsTheAnswerWhenColoured(t *testing.T) {
 	}
 }
 
-func TestAddToZipSaysWhatWentWrongInRed(t *testing.T) {
+func TestAddToZipReturnsWhatWentWrongAndSaysNothing(t *testing.T) {
 	idx, _ := newTestIndex(t)
 	exp := zip.NewWriter(&bytes.Buffer{})
 	dl := core.CompletedDownload{
@@ -56,10 +56,14 @@ func TestAddToZipSaysWhatWentWrongInRed(t *testing.T) {
 		Error: errors.New("download failed"),
 	}
 
-	_, coloured := cmdtest.AssertColourOnlyAdds(t, func() { AddToZip(dl, ZipArchive{exp}, "overrides", &idx) })
+	var err error
+	out := cmdtest.CaptureStdout(t, func() { err = AddToZip(dl, NewZipArchive(exp), "overrides", &idx) })
 
-	if want := ui.Error.Sprint("Download of Broken Mod (broken.jar) failed: download failed") + "\n"; coloured != want {
-		t.Errorf("output = %q, want %q", coloured, want)
+	if err == nil || err.Error() != "Download of Broken Mod (broken.jar) failed: download failed" {
+		t.Errorf("AddToZip() = %v, want it to say what failed", err)
+	}
+	if out != "" {
+		t.Errorf("output = %q, want none: the caller lists the failures", out)
 	}
 }
 
@@ -77,13 +81,13 @@ func TestAddToZipSaysNothingWhenItAdds(t *testing.T) {
 		t.Fatalf("failed to create temp download file: %v", err)
 	}
 
-	var added bool
+	var addErr error
 	out := cmdtest.CaptureStdout(t, func() {
-		added = AddToZip(core.CompletedDownload{Mod: mod, File: file}, ZipArchive{exp}, "overrides", &idx)
+		addErr = AddToZip(core.CompletedDownload{Mod: mod, File: file}, NewZipArchive(exp), "overrides", &idx)
 	})
 
-	if !added {
-		t.Error("AddToZip() = false, want true")
+	if addErr != nil {
+		t.Errorf("AddToZip() = %v, want nil", addErr)
 	}
 	if out != "" {
 		t.Errorf("output = %q, want none", out)

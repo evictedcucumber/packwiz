@@ -7,6 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/evictedcucumber/packwiz/core"
+	"github.com/evictedcucumber/packwiz/internal/ui"
 )
 
 // Archive is where exported files are put, each by its path in it with forward slashes: a zip, or a folder.
@@ -14,12 +17,34 @@ type Archive interface {
 	Add(name string, content io.Reader) error
 }
 
-// ZipArchive puts files in a zip.
+// ZipArchive puts files in a zip. Each name must stay inside the archive and is in it only once: a zip with two entries
+// of a name is read differently by different tools.
 type ZipArchive struct {
 	*zip.Writer
+	names map[string]bool
 }
 
-func (z ZipArchive) Add(name string, content io.Reader) error {
+// NewZipArchive is a ZipArchive that writes to w.
+func NewZipArchive(w *zip.Writer) *ZipArchive {
+	return &ZipArchive{Writer: w, names: map[string]bool{}}
+}
+
+// reserve checks that name can be a new entry, and takes it.
+func (z *ZipArchive) reserve(name string) error {
+	if !core.IsLocalSlashPath(name) {
+		return fmt.Errorf("%s is outside the archive", ui.Printable(name))
+	}
+	if z.names[name] {
+		return fmt.Errorf("%s is in the archive twice", ui.Printable(name))
+	}
+	z.names[name] = true
+	return nil
+}
+
+func (z *ZipArchive) Add(name string, content io.Reader) error {
+	if err := z.reserve(name); err != nil {
+		return err
+	}
 	file, err := z.Create(name)
 	if err != nil {
 		return err
@@ -29,7 +54,10 @@ func (z ZipArchive) Add(name string, content io.Reader) error {
 }
 
 // AddMode is Add with the file's permissions given, such as 0o755 for a script that is to be run once it is unzipped.
-func (z ZipArchive) AddMode(name string, content io.Reader, mode fs.FileMode) error {
+func (z *ZipArchive) AddMode(name string, content io.Reader, mode fs.FileMode) error {
+	if err := z.reserve(name); err != nil {
+		return err
+	}
 	header := &zip.FileHeader{Name: name, Method: zip.Deflate}
 	header.SetMode(mode)
 	file, err := z.CreateHeader(header)
@@ -52,11 +80,10 @@ func NewDirArchive(root string) *DirArchive {
 }
 
 func (d *DirArchive) Add(name string, content io.Reader) error {
-	rel := filepath.FromSlash(name)
-	if !filepath.IsLocal(rel) {
-		return fmt.Errorf("%s is outside the folder", name)
+	if !core.IsLocalSlashPath(name) {
+		return fmt.Errorf("%s is outside the folder", ui.Printable(name))
 	}
-	dest := filepath.Join(d.Root, rel)
+	dest := filepath.Join(d.Root, filepath.FromSlash(name))
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@ package modrinth
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -73,7 +74,7 @@ func newDevFixture(t *testing.T, mode string) *devFixture {
 			return nil
 		},
 	}
-	t.Cleanup(func() { _ = f.stopServer() })
+	t.Cleanup(f.stopServer)
 	if err := f.copyInstall(); err != nil {
 		t.Fatalf("copyInstall() returned error: %v", err)
 	}
@@ -260,6 +261,8 @@ func TestTheEULAIsAgreedToOnlyWhenSaidTo(t *testing.T) {
 		{name: "anything but yes is no", answer: "maybe\n"},
 		{name: "--accept-eula", accept: true, agreed: true},
 		{name: "the server pack's eula.txt", eula: "eula=true\n", agreed: true},
+		{name: "an eula.txt that says false", eula: "eula=false\n"},
+		{name: "an eula.txt that only has it commented out", eula: "# eula=true\neula=false\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDevFixture(t, "serve")
@@ -270,7 +273,7 @@ func TestTheEULAIsAgreedToOnlyWhenSaidTo(t *testing.T) {
 			var err error
 			cmdtest.CaptureStdout(t, func() { err = f.agreeToEULA(tc.accept) })
 			got, _ := f.read(t, "eula.txt")
-			if agreed := err == nil && strings.Contains(got, "eula=true"); agreed != tc.agreed {
+			if agreed := err == nil && eulaAgreed(got); agreed != tc.agreed {
 				t.Errorf("agreeToEULA() = %v and eula.txt is %q, want agreed %v", err, got, tc.agreed)
 			}
 		})
@@ -349,5 +352,113 @@ func TestTheDevServersFilesAreTheServerPack(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(archive.Root, "mods", "alpha.jar"))
 	if err != nil || string(data) != "bytes of alpha" {
 		t.Errorf("mods/alpha.jar is %q, %v, want the mod downloaded", data, err)
+	}
+}
+
+func TestEULAAgreedReadsTheKeyAsTheServerDoes(t *testing.T) {
+	for text, want := range map[string]bool{
+		"eula=true":                     true,
+		"#By changing\neula = TRUE\r\n": true,
+		"eula=false\neula=true":         true,
+		"eula=true\neula=false":         false,
+		"# eula=true":                   false,
+		"noteula=true":                  false,
+		"eula=true-ish":                 false,
+		"something=eula=true":           false,
+		"":                              false,
+	} {
+		if got := eulaAgreed(text); got != want {
+			t.Errorf("eulaAgreed(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+func TestResyncTakesNothingOutWhenThePackFailedToBeWritten(t *testing.T) {
+	f := newDevFixture(t, "serve")
+	f.files["server.properties"] = "motd=one"
+	f.files["config/kept.toml"] = "kept"
+	cmdtest.CaptureStdout(t, func() {
+		if err := f.resync(); err != nil {
+			t.Fatalf("resync() returned error: %v", err)
+		}
+	})
+
+	// The pack is written in part: config/kept.toml is what didn't get written, which isn't the pack no longer having it
+	failure := errors.New("disk full")
+	f.write = func(a cmdshared.Archive) error {
+		if err := a.Add("server.properties", strings.NewReader("motd=two")); err != nil {
+			return err
+		}
+		return failure
+	}
+	var err error
+	cmdtest.CaptureStdout(t, func() { err = f.resync() })
+	if !errors.Is(err, failure) {
+		t.Fatalf("resync() returned %v, want the failure", err)
+	}
+	if got, ok := f.read(t, "config/kept.toml"); !ok || got != "kept" {
+		t.Errorf("config/kept.toml is %q, %v, want it left where it was", got, ok)
+	}
+	if got, _ := f.read(t, "server.properties"); got != "motd=two" {
+		t.Errorf("server.properties = %q, want what was written", got)
+	}
+}
+
+func TestRemoveEmptyFoldersStaysInsideTheRoot(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "server")
+	sibling := filepath.Join(base, "server-other")
+	for _, dir := range []string{filepath.Join(root, "a", "b"), filepath.Join(sibling, "c")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("MkdirAll() returned error: %v", err)
+		}
+	}
+	removeEmptyFolders(root, filepath.Join(root, "a", "b"))
+	if _, err := os.Stat(filepath.Join(root, "a")); !os.IsNotExist(err) {
+		t.Errorf("the empty folders in the root are still there (%v)", err)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Errorf("the root itself was removed: %v", err)
+	}
+	// A folder that only starts with the root's name isn't in it
+	removeEmptyFolders(root, filepath.Join(sibling, "c"))
+	if _, err := os.Stat(filepath.Join(sibling, "c")); err != nil {
+		t.Errorf("a folder outside the root was removed: %v", err)
+	}
+}
+
+func TestAnInterruptDuringAShellCommandIsNotTakenForTheSessions(t *testing.T) {
+	interrupts := make(chan os.Signal, 1)
+	if interrupted(interrupts) {
+		t.Error("interrupted() = true with nothing sent")
+	}
+	interrupts <- os.Interrupt
+	if !interrupted(interrupts) {
+		t.Error("interrupted() = false with an interrupt sent")
+	}
+	if interrupted(interrupts) {
+		t.Error("interrupted() = true again: the interrupt wasn't taken")
+	}
+}
+
+func TestTheVersionOfTheModLoaderCannotLeaveTheCache(t *testing.T) {
+	for _, version := range []string{"..", ".", "../../x", "1/2", `1\2`, "1 2", "1;rm", "21.1.77/../..", "%2e%2e", "1\n2"} {
+		if server, err := serverOf(core.Pack{Versions: map[string]string{"minecraft": "1.21.1", "neoforge": version}}); err == nil {
+			t.Errorf("serverOf(%q) = %+v, want an error", version, server)
+		}
+	}
+
+	cache := t.TempDir()
+	cmdtest.SetViper(t, "cache.directory", cache)
+	victim := filepath.Join(cache, "victim")
+	writeTestFile(t, filepath.Join(victim, "precious.txt"), "precious")
+	for _, name := range []string{"../victim", "..", ".", "", "a/../../victim", filepath.Join(cache, "victim")} {
+		server := loaderServer{name: name, installer: "https://example.invalid/installer.jar"}
+		if dir, err := cachedServer(server, "no-such-java"); err == nil {
+			t.Errorf("cachedServer(%q) = %q, want an error", name, dir)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(victim, "precious.txt")); err != nil || string(got) != "precious" {
+		t.Errorf("what was outside the server's folder is %q, %v, want it untouched", got, err)
 	}
 }

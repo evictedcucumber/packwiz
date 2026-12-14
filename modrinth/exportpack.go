@@ -6,12 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 
+	"github.com/evictedcucumber/packwiz/changelog"
 	"github.com/evictedcucumber/packwiz/cmdshared"
 	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/internal/notice"
+	"github.com/evictedcucumber/packwiz/internal/ui"
 )
 
 // ExportOptions say how to export the pack.
@@ -79,11 +83,77 @@ func (r *ExportResult) Breakdown() string {
 type exportHooks struct {
 	// disclaimer is called before anything is downloaded if a file is to be stored in the pack itself
 	disclaimer func()
-	// manual is given the download session before it starts, to deal with files that have to be downloaded by hand. If it
-	// is nil, exporting fails if there are any.
-	manual func(core.DownloadSession)
+	// manual is given the download session before it starts, to deal with files that have to be downloaded by hand: it
+	// returns an error if there are any, which fails the export. If it is nil, exporting fails if there are any.
+	manual func(core.DownloadSession) error
 	// progress is told how many of the files are done
 	progress func(done, total int)
+}
+
+// outputFile is the file an export is written to. It is made beside the output under another name and only put in the
+// output's place by commit, so that an export that fails leaves nothing behind and keeps the pack that was there before.
+type outputFile struct {
+	*os.File
+	path string
+}
+
+func createOutput(path string) (*outputFile, error) {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return nil, fmt.Errorf("Failed to create zip: %s", err.Error())
+	}
+	return &outputFile{File: f, path: path}, nil
+}
+
+// commit closes the file and puts it at the output's path, replacing what was there.
+func (o *outputFile) commit() error {
+	if err := o.Close(); err != nil {
+		return errors.New("Error writing export file: " + err.Error())
+	}
+	// CreateTemp makes the file private; os.Create would have made it as the umask says
+	if err := os.Chmod(o.Name(), 0o644); err != nil {
+		return errors.New("Error writing export file: " + err.Error())
+	}
+	if err := os.Rename(o.Name(), o.path); err != nil {
+		return errors.New("Error writing export file: " + err.Error())
+	}
+	return nil
+}
+
+// discard closes and removes the file, if it hasn't been committed.
+func (o *outputFile) discard() {
+	_ = o.Close()
+	_ = os.Remove(o.Name())
+}
+
+// exportFailures are the files that couldn't be put in an export, which fails with all of them listed.
+type exportFailures []string
+
+// add notes a failure, each line of err (it may be several joined) as one. What it says can come from the pack, so it
+// is made printable.
+func (f *exportFailures) add(err error) {
+	for _, line := range strings.Split(err.Error(), "\n") {
+		*f = append(*f, ui.Printable(line))
+	}
+}
+
+func (f exportFailures) err() error {
+	if len(f) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d %s couldn't be added to the pack:\n  %s", len(f), changelog.Plural(len(f), "file"), strings.Join(f, "\n  "))
+}
+
+// checkManualDownloads has the hook deal with the files that have to be downloaded by hand, if there is one, and
+// otherwise fails if there are any. 'command' is what the user runs to see them.
+func checkManualDownloads(session core.DownloadSession, hooks exportHooks, command string) error {
+	if hooks.manual != nil {
+		return hooks.manual(session)
+	}
+	if manual := session.GetManualDownloads(); len(manual) > 0 {
+		return fmt.Errorf("%d of the files have to be downloaded by hand, which can't be done here: run '%s' to see which", len(manual), command)
+	}
+	return nil
 }
 
 // Export is "packwiz modrinth export" without printing: it refreshes the index first, and progress (if not nil) is told
@@ -153,17 +223,16 @@ func exportPack(pack core.Pack, index *core.Index, mods []*core.Mod, options Exp
 	if options.Dev {
 		mods = onBothSides(mods)
 	}
-	expFile, err := os.Create(fileName)
+	out, err := createOutput(fileName)
 	if err != nil {
-		return nil, fmt.Errorf("Failed to create zip: %s", err.Error())
+		return nil, err
 	}
-	exp := zip.NewWriter(expFile)
-	// A half-written pack must not be left behind
+	exp := zip.NewWriter(out)
+	archive := cmdshared.NewZipArchive(exp)
+	// A half-written pack must not be left behind, nor replace a good one
 	defer func() {
 		if err != nil {
-			_ = exp.Close()
-			_ = expFile.Close()
-			_ = os.Remove(fileName)
+			out.discard()
 		}
 	}()
 
@@ -188,85 +257,99 @@ func exportPack(pack core.Pack, index *core.Index, mods []*core.Mod, options Exp
 	if err != nil {
 		return nil, fmt.Errorf("Error retrieving external files: %v", err)
 	}
-	if hooks.manual != nil {
-		hooks.manual(session)
-	} else if manual := session.GetManualDownloads(); len(manual) > 0 {
-		return nil, fmt.Errorf("%d of the files have to be downloaded by hand, which can't be done here: run 'packwiz modrinth export' to see which", len(manual))
+	if err = checkManualDownloads(session, hooks, "packwiz modrinth export"); err != nil {
+		return nil, err
 	}
 
 	manifestFiles := make([]PackFile, 0)
 	var exported []exportedFile
+	var failed exportFailures
 	done := 0
+	// Every download is read, even after one has failed, as each holds a file that has to be closed
 	for dl := range session.StartDownloads() {
 		done++
 		if hooks.progress != nil {
 			hooks.progress(done, len(mods))
 		}
-		if canBeIncludedDirectly(dl.Mod, restrictDomains) {
-			if dl.Error != nil {
-				notice.Errorf("Download of %s (%s) failed: %v", dl.Mod.Name, dl.Mod.FileName, dl.Error)
-				continue
-			}
-			for _, warning := range dl.Warnings {
-				notice.Warnf("Warning for %s (%s): %v", dl.Mod.Name, dl.Mod.FileName, warning)
-			}
-
-			path, err := index.RelIndexPath(dl.Mod.GetDestFilePath())
-			if err != nil {
-				notice.Errorf("Error resolving external file: %s", err.Error())
-				// TODO: exit(1)?
-				continue
-			}
-
-			hashes := make(map[string]string)
-			hashes["sha1"] = dl.Hashes["sha1"]
-			hashes["sha512"] = dl.Hashes["sha512"]
-			fileSize, err := strconv.ParseUint(dl.Hashes["length-bytes"], 10, 64)
-			if err != nil {
-				return nil, fmt.Errorf("Error reading the size of %s: %v", dl.Mod.FileName, err)
-			}
-
-			clientEnv, serverEnv := exportEnv(dl.Mod.Side, dl.Mod.Option != nil && dl.Mod.Option.Optional)
-
-			// Modrinth URLs must be RFC3986
-			u, err := core.ReencodeURL(dl.Mod.Download.URL)
-			if err != nil {
-				notice.Errorf("Error re-encoding download URL: %s", err.Error())
-				u = dl.Mod.Download.URL
-			}
-
-			manifestFiles = append(manifestFiles, PackFile{
-				Path:   path,
-				Hashes: hashes,
-				Env: &struct {
-					Client string `json:"client"`
-					Server string `json:"server"`
-				}{Client: clientEnv, Server: serverEnv},
-				Downloads: []string{u},
-				FileSize:  fileSize,
-			})
-
-			exported = append(exported, exportedFile{name: dl.Mod.Name, path: path, client: clientEnv, server: serverEnv, size: fileSize})
-		} else {
+		if !canBeIncludedDirectly(dl.Mod, restrictDomains) {
 			folder := "overrides"
 			if dl.Mod.Side == core.ClientSide {
 				folder = "client-overrides"
 			} else if dl.Mod.Side == core.ServerSide {
 				folder = "server-overrides"
 			}
-			if cmdshared.AddToZip(dl, cmdshared.ZipArchive{Writer: exp}, folder, index) {
-				exported = append(exported, bundledFile(dl, folder, index))
+			if addErr := cmdshared.AddToZip(dl, archive, folder, index); addErr != nil {
+				failed.add(addErr)
+				continue
 			}
+			exported = append(exported, bundledFile(dl, folder, index))
+			continue
 		}
+
+		// The launcher downloads it, so only what is known of it is needed
+		if dl.File != nil {
+			_ = dl.File.Close()
+		}
+		name := fmt.Sprintf("%s (%s)", dl.Mod.Name, dl.Mod.FileName)
+		if dl.Error != nil {
+			failed.add(fmt.Errorf("Download of %s failed: %w", name, dl.Error))
+			continue
+		}
+		for _, warning := range dl.Warnings {
+			notice.Warnf("Warning for %s: %v", ui.Printable(name), warning)
+		}
+
+		path, pathErr := index.RelIndexPath(dl.Mod.GetDestFilePath())
+		if pathErr == nil && !core.IsLocalSlashPath(path) {
+			pathErr = errors.New("it is outside the pack")
+		}
+		if pathErr != nil {
+			failed.add(fmt.Errorf("Error resolving external file %s: %w", name, pathErr))
+			continue
+		}
+
+		hashes := make(map[string]string)
+		hashes["sha1"] = dl.Hashes["sha1"]
+		hashes["sha512"] = dl.Hashes["sha512"]
+		fileSize, sizeErr := strconv.ParseUint(dl.Hashes["length-bytes"], 10, 64)
+		if sizeErr != nil {
+			failed.add(fmt.Errorf("Error reading the size of %s: %w", name, sizeErr))
+			continue
+		}
+
+		clientEnv, serverEnv := exportEnv(dl.Mod.Side, dl.Mod.Option != nil && dl.Mod.Option.Optional)
+
+		// Modrinth URLs must be RFC3986
+		u, urlErr := core.ReencodeURL(dl.Mod.Download.URL)
+		if urlErr != nil {
+			notice.Errorf("Error re-encoding download URL: %s", ui.Printable(urlErr.Error()))
+			u = dl.Mod.Download.URL
+		}
+
+		manifestFiles = append(manifestFiles, PackFile{
+			Path:   path,
+			Hashes: hashes,
+			Env: &struct {
+				Client string `json:"client"`
+				Server string `json:"server"`
+			}{Client: clientEnv, Server: serverEnv},
+			Downloads: []string{u},
+			FileSize:  fileSize,
+		})
+
+		exported = append(exported, exportedFile{name: dl.Mod.Name, path: path, client: clientEnv, server: serverEnv, size: fileSize})
+	}
+	// What was downloaded stays in the cache, whatever else went wrong
+	if err = session.SaveIndex(); err != nil {
+		return nil, fmt.Errorf("Error saving cache index: %v", err)
+	}
+	if err = failed.err(); err != nil {
+		return nil, err
 	}
 	// sort by `path` property before serialising to ensure reproducibility
 	sort.Slice(manifestFiles, func(i, j int) bool {
 		return manifestFiles[i].Path < manifestFiles[j].Path
 	})
-
-	if err = session.SaveIndex(); err != nil {
-		return nil, fmt.Errorf("Error saving cache index: %v", err)
-	}
 
 	dependencies := make(map[string]string)
 	dependencies["minecraft"], err = pack.GetMCVersion()
@@ -302,14 +385,18 @@ func exportPack(pack core.Pack, index *core.Index, mods []*core.Mod, options Exp
 		return nil, errors.New("Error writing manifest: " + err.Error())
 	}
 
-	cmdshared.AddNonMetafileOverrides(index, exp)
-	cmdshared.AddDocOverrides(index, exp)
+	if err = cmdshared.AddNonMetafileOverrides(index, archive); err != nil {
+		return nil, err
+	}
+	if err = cmdshared.AddDocOverrides(index, archive); err != nil {
+		return nil, err
+	}
 
 	if err = exp.Close(); err != nil {
 		return nil, errors.New("Error writing export file: " + err.Error())
 	}
-	if err = expFile.Close(); err != nil {
-		return nil, errors.New("Error writing export file: " + err.Error())
+	if err = out.commit(); err != nil {
+		return nil, err
 	}
 
 	result = &ExportResult{Path: fileName}

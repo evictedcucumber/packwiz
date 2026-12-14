@@ -78,3 +78,22 @@ func TestCanBeIncludedDirectlyEmptyModeRestrictedWhitelisted(t *testing.T) {
 		t.Error("expected true for empty mode with a whitelisted host and restrictDomains=true")
 	}
 }
+
+func TestCanBeIncludedDirectlyOnlyForHTTPSOnAWhitelistedHostWithItsOwnPort(t *testing.T) {
+	for u, want := range map[string]bool{
+		"https://cdn.modrinth.com/a.jar":          true,
+		"https://CDN.Modrinth.com/a.jar":          true,
+		"http://cdn.modrinth.com/a.jar":           false,
+		"https://cdn.modrinth.com:8443/a.jar":     false,
+		"https://cdn.modrinth.com.evil.com/a.jar": false,
+		"https://evil.com/cdn.modrinth.com/a.jar": false,
+		"https://cdn.modrinth.com@evil.com/a.jar": false,
+		"ftp://cdn.modrinth.com/a.jar":            false,
+		"not a url":                               false,
+	} {
+		mod := &core.Mod{Download: core.ModDownload{Mode: core.ModeURL, URL: u}}
+		if got := canBeIncludedDirectly(mod, true); got != want {
+			t.Errorf("canBeIncludedDirectly(%q, true) = %v, want %v", u, got, want)
+		}
+	}
+}

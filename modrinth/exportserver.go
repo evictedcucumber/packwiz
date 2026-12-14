@@ -17,6 +17,7 @@ import (
 	"github.com/evictedcucumber/packwiz/cmdshared"
 	"github.com/evictedcucumber/packwiz/core"
 	"github.com/evictedcucumber/packwiz/internal/notice"
+	"github.com/evictedcucumber/packwiz/internal/ui"
 )
 
 // ServerPackName is the file the server pack of a pack is written to unless told another, in the current directory.
@@ -109,29 +110,27 @@ func exportServerPack(pack core.Pack, index *core.Index, mods []*core.Mod, optio
 	if fileName == "" {
 		fileName = ServerPackName(pack)
 	}
-	expFile, err := os.Create(fileName)
+	out, err := createOutput(fileName)
 	if err != nil {
-		return nil, fmt.Errorf("Failed to create zip: %s", err.Error())
+		return nil, err
 	}
-	exp := zip.NewWriter(expFile)
-	// What is half written isn't a pack, so it isn't left behind to be mistaken for one
+	exp := zip.NewWriter(out)
+	// What is half written isn't a pack, so it isn't left behind to be mistaken for one, nor replaces a good one
 	defer func() {
 		if err != nil {
-			_ = exp.Close()
-			_ = expFile.Close()
-			_ = os.Remove(fileName)
+			out.discard()
 		}
 	}()
 
-	files, err := writeServerPack(pack, index, mods, cmdshared.ZipArchive{Writer: exp}, hooks)
+	files, err := writeServerPack(pack, index, mods, cmdshared.NewZipArchive(exp), hooks)
 	if err != nil {
 		return nil, err
 	}
 	if err = exp.Close(); err != nil {
 		return nil, errors.New("Error writing export file: " + err.Error())
 	}
-	if err = expFile.Close(); err != nil {
-		return nil, errors.New("Error writing export file: " + err.Error())
+	if err = out.commit(); err != nil {
+		return nil, err
 	}
 	return &ExportResult{Path: fileName, Server: true, Files: files}, nil
 }
@@ -159,14 +158,14 @@ func writeServerPack(pack core.Pack, index *core.Index, mods []*core.Mod, exp cm
 	if err != nil {
 		return nil, fmt.Errorf("Error retrieving external files: %v", err)
 	}
-	if hooks.manual != nil {
-		hooks.manual(session)
-	} else if manual := session.GetManualDownloads(); len(manual) > 0 {
-		return nil, fmt.Errorf("%d of the files have to be downloaded by hand, which can't be done here: run 'packwiz modrinth export --server' to see which", len(manual))
+	if err = checkManualDownloads(session, hooks, "packwiz modrinth export --server"); err != nil {
+		return nil, err
 	}
 
 	var files []ExportFile
+	var failed exportFailures
 	done := 0
+	// Every download is read, even after one has failed, as each holds a file that has to be closed
 	for dl := range session.StartDownloads() {
 		done++
 		if hooks.progress != nil {
@@ -174,31 +173,44 @@ func writeServerPack(pack core.Pack, index *core.Index, mods []*core.Mod, exp cm
 		}
 		p, err := index.RelIndexPath(dl.Mod.GetDestFilePath())
 		if err == nil && replaced(p) {
-			notice.Infof("%s is replaced by %s/%s", dl.Mod.Name, core.ServerConfigDir, p)
+			notice.Infof("%s is replaced by %s/%s", ui.Printable(dl.Mod.Name), core.ServerConfigDir, ui.Printable(p))
 			if dl.File != nil {
 				_ = dl.File.Close()
 			}
 			continue
 		}
-		if cmdshared.AddToZip(dl, exp, "", index) {
-			client, server := exportEnv(dl.Mod.Side, dl.Mod.Option != nil && dl.Mod.Option.Optional)
-			size, _ := strconv.ParseUint(dl.Hashes["length-bytes"], 10, 64)
-			files = append(files, ExportFile{Name: dl.Mod.Name, Path: p, Client: client, Server: server, Size: size})
+		if err := cmdshared.AddToZip(dl, exp, "", index); err != nil {
+			failed.add(err)
+			continue
 		}
+		client, server := exportEnv(dl.Mod.Side, dl.Mod.Option != nil && dl.Mod.Option.Optional)
+		size, _ := strconv.ParseUint(dl.Hashes["length-bytes"], 10, 64)
+		files = append(files, ExportFile{Name: dl.Mod.Name, Path: p, Client: client, Server: server, Size: size})
 	}
 
+	// What was downloaded stays in the cache, whatever else went wrong
 	if err = session.SaveIndex(); err != nil {
 		return nil, fmt.Errorf("Error saving cache index: %v", err)
 	}
+	if err = failed.err(); err != nil {
+		return nil, err
+	}
 
-	cmdshared.AddNonMetafiles(index, exp, "", replaced)
-	cmdshared.AddDocs(index, exp, "", replaced)
+	if err = cmdshared.AddNonMetafiles(index, exp, "", replaced); err != nil {
+		failed.add(err)
+	}
+	if err = cmdshared.AddDocs(index, exp, "", replaced); err != nil {
+		failed.add(err)
+	}
 	checkServerModList(pack, index, mods, serverFiles)
 	checkServerChangelog(index, serverFiles)
 	for _, p := range slices.Sorted(maps.Keys(serverFiles)) {
 		if err := cmdshared.AddFile(exp, serverFiles[p], p); err != nil {
-			notice.Errorf("%s", err.Error())
+			failed.add(err)
 		}
+	}
+	if err = failed.err(); err != nil {
+		return nil, err
 	}
 	return files, nil
 }

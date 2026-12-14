@@ -4,6 +4,7 @@ package modrinth
 
 import (
 	"os/exec"
+	"strconv"
 	"syscall"
 )
 
@@ -14,4 +15,14 @@ func ownProcessGroup(c *exec.Cmd) {
 
 func shellCommand(line string) *exec.Cmd {
 	return exec.Command("cmd", "/C", line)
+}
+
+// killProcessGroup kills a command that is running and what it started. Once it has exited its process ID can be another
+// process's, so there is nothing to do.
+func killProcessGroup(c *exec.Cmd, running bool) {
+	if !running || c.Process == nil {
+		return
+	}
+	_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(c.Process.Pid)).Run()
+	_ = c.Process.Kill()
 }

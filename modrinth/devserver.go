@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/evictedcucumber/packwiz/cmd"
@@ -48,7 +51,7 @@ server's mods, downloaded, the pack's config files, and the files in serverconfi
 
 While the server is running, anything else you type goes to the server's console (say hello, op name, stop), and the
 commands above are written with a colon in front (:restart, :resync, :exit) so as not to be mistaken for the server's
-own. Ctrl+C and Ctrl+D end the session as exit does.
+own. Ctrl+C and Ctrl+D end the session as exit does, but Ctrl+C while a !command runs stops only that command.
 
 resync writes the files again from the pack (refreshing its index first, as export does), so it picks up changes to
 serverconfig/, to config files and to the mods, and it removes the files that it put there before that the pack no
@@ -78,9 +81,38 @@ func init() {
 	cmd.Add(devCmd)
 }
 
+// errInterrupted is why setting the server up stopped, when it was interrupted
+var errInterrupted = errors.New("interrupted")
+
+// interrupted reports whether an interrupt (Ctrl+C) or a request to terminate has been made, and takes it.
+func interrupted(interrupts <-chan os.Signal) bool {
+	select {
+	case <-interrupts:
+		return true
+	default:
+		return false
+	}
+}
+
 // runDevServer is "packwiz dev server": it sets the server up, runs the console until the session ends, and deletes the
 // folder unless keep is set.
 func runDevServer(java string, keep, acceptEULA bool) (err error) {
+	// Taken before anything is started, so that being interrupted or told to terminate at any point ends the session
+	// the way it ends one at the console (the server stopped, the folder deleted) instead of leaving them behind
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(interrupts)
+
+	// The steps of the setup can't be interrupted part way, so a first Ctrl+C is only noticed between them. A second
+	// one, while the setup is still going on, ends it at once and deletes the folder it made.
+	var created atomic.Pointer[string]
+	endSetup := watchSetup(func() {
+		if dir := created.Load(); dir != nil && !keep {
+			_ = os.RemoveAll(*dir)
+		}
+	})
+	defer endSetup()
+
 	pack, err := core.LoadPack()
 	if err != nil {
 		return err
@@ -100,17 +132,19 @@ func runDevServer(java string, keep, acceptEULA bool) (err error) {
 	if err != nil {
 		return err
 	}
+	if interrupted(interrupts) {
+		return errInterrupted
+	}
 
 	dir, err := os.MkdirTemp("", "packwiz-dev-server-*")
 	if err != nil {
 		return err
 	}
+	created.Store(&dir)
 	d := &devServer{dir: dir, install: install, write: writeDevServerPack, stopTimeout: time.Minute}
 	d.command = func() (*exec.Cmd, error) { return serverCommand(java, dir) }
 	defer func() {
-		if stopErr := d.stopServer(); stopErr != nil && err == nil {
-			err = stopErr
-		}
+		d.stopServer()
 		if keep {
 			ui.Info.Printf("The server's folder is kept at %s\n", ui.Bold.Sprint(dir))
 			return
@@ -129,17 +163,54 @@ func runDevServer(java string, keep, acceptEULA bool) (err error) {
 	if err := d.resync(); err != nil {
 		return err
 	}
-	if err := d.agreeToEULA(acceptEULA); err != nil {
-		return err
+	if interrupted(interrupts) {
+		return errInterrupted
+	}
+	// The question waits for an answer from the terminal, which an interrupt mustn't be left waiting behind
+	agreed := make(chan error, 1)
+	go func() { agreed <- d.agreeToEULA(acceptEULA) }()
+	select {
+	case err := <-agreed:
+		if err != nil {
+			return err
+		}
+	case <-interrupts:
+		return errInterrupted
 	}
 
-	interrupts := make(chan os.Signal, 1)
-	signal.Notify(interrupts, os.Interrupt)
-	defer signal.Stop(interrupts)
-
+	endSetup()
 	d.help()
 	d.run(readLines(), interrupts)
 	return nil
+}
+
+// exitProcess ends the program when a second interrupt cuts the setup short, and is replaced in tests.
+var exitProcess = os.Exit
+
+// watchSetup says what the first interrupt does, and on a second runs cleanup and exits. The returned function ends the
+// watching, and can be called more than once.
+func watchSetup(cleanup func()) (end func()) {
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-signals:
+		case <-done:
+			return
+		}
+		ui.Warning.Println("Stopping when the current step is done. Press Ctrl+C again to stop now.")
+		select {
+		case <-signals:
+			cleanup()
+			exitProcess(130)
+		case <-done:
+		}
+	}()
+	return sync.OnceFunc(func() {
+		signal.Stop(signals)
+		close(done)
+	})
 }
 
 func readLines() <-chan string {
@@ -219,6 +290,12 @@ func (d *devServer) copyInstall() error {
 func (d *devServer) resync() error {
 	archive := cmdshared.NewDirArchive(d.dir)
 	if err := d.write(archive); err != nil {
+		// Nothing is taken out, as what is missing may be what failed to be written. What did get written is the pack's
+		// now, so a later resync takes it out if the pack no longer has it.
+		if d.placed == nil {
+			d.placed = map[string]bool{}
+		}
+		maps.Copy(d.placed, archive.Added)
 		return err
 	}
 	removed := 0
@@ -254,7 +331,10 @@ func (d *devServer) resync() error {
 
 // removeEmptyFolders removes dir if it is empty, and each folder above it that that leaves empty, up to root
 func removeEmptyFolders(root, dir string) {
-	for dir != root && strings.HasPrefix(dir, root) {
+	for dir != root {
+		if rel, err := filepath.Rel(root, dir); err != nil || !filepath.IsLocal(rel) {
+			return
+		}
 		if os.Remove(dir) != nil {
 			return
 		}
@@ -266,13 +346,25 @@ func removeEmptyFolders(root, dir string) {
 // server pack's eula.txt says so
 func (d *devServer) agreeToEULA(accept bool) error {
 	path := filepath.Join(d.dir, "eula.txt")
-	if data, err := os.ReadFile(path); err == nil && strings.Contains(string(data), "eula=true") {
+	if data, err := os.ReadFile(path); err == nil && eulaAgreed(string(data)) {
 		return nil
 	}
 	if !accept && !cmdshared.PromptYesNoDefault("Do you agree to the Minecraft EULA ("+eulaURL+")? [y/N]", false) {
 		return errors.New("the server can't be run without agreeing to the Minecraft EULA")
 	}
 	return os.WriteFile(path, []byte("# Agreed to through packwiz dev server\neula=true\n"), 0o644)
+}
+
+// eulaAgreed reports whether the text of an eula.txt says eula=true, as the server reads it: a line of key=value, of
+// which the last for the key counts, and not a comment.
+func eulaAgreed(text string) bool {
+	agreed := false
+	for _, line := range strings.Split(text, "\n") {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok && strings.TrimSpace(key) == "eula" {
+			agreed = strings.EqualFold(strings.TrimSpace(value), "true")
+		}
+	}
+	return agreed
 }
 
 func (d *devServer) running() bool {
@@ -296,6 +388,10 @@ func (d *devServer) run(lines <-chan string, interrupts <-chan os.Signal) {
 			}
 			if !d.handle(line) {
 				return
+			}
+			if strings.HasPrefix(strings.TrimSpace(line), "!") && interrupted(interrupts) {
+				// The terminal sent Ctrl+C to the command as well, and it was meant for that alone
+				fmt.Println()
 			}
 			d.prompt()
 		case <-exited:
@@ -354,14 +450,9 @@ func (d *devServer) handle(line string) bool {
 			ui.Info.Println("The server isn't running")
 			return true
 		}
-		if err := d.stopServer(); err != nil {
-			ui.Error.Println(err)
-		}
+		d.stopServer()
 	case "restart":
-		if err := d.stopServer(); err != nil {
-			ui.Error.Println(err)
-			return true
-		}
+		d.stopServer()
 		d.start()
 	case "resync":
 		if err := d.resync(); err != nil {
@@ -421,23 +512,24 @@ func (d *devServer) start() {
 	ui.Info.Println("Starting the server; type :stop to stop it")
 }
 
-// stopServer stops the server if it is running, killing it if it doesn't stop in time, and waits for it
-func (d *devServer) stopServer() error {
+// stopServer stops the server if it is running, killing it if it doesn't stop in time, and waits for it. Whatever else
+// is left of its process group is killed.
+func (d *devServer) stopServer() {
 	if d.server == nil {
-		return nil
+		return
 	}
 	server := d.server
 	d.server = nil
 	if server.exited() {
-		return nil
+		killProcessGroup(server.cmd, false)
+		return
 	}
 	ui.Info.Println("Stopping the server...")
 	if server.stop(d.stopTimeout) {
 		ui.Warning.Printf("The server didn't stop within %s, so it was killed\n", d.stopTimeout)
-		return nil
+		return
 	}
 	ui.Info.Println("The server stopped")
-	return nil
 }
 
 func (d *devServer) shell(command string) {
@@ -496,14 +588,16 @@ func (p *serverProcess) send(line string) error {
 	return err
 }
 
-// stop tells the server to stop, and waits for it to, killing it if it hasn't within timeout, which it reports
+// stop tells the server to stop, and waits for it to, killing it and what it started if it hasn't within timeout, which
+// it reports
 func (p *serverProcess) stop(timeout time.Duration) (killed bool) {
 	_ = p.send("stop")
 	select {
 	case <-p.done:
+		killProcessGroup(p.cmd, false)
 		return false
 	case <-time.After(timeout):
-		_ = p.cmd.Process.Kill()
+		killProcessGroup(p.cmd, true)
 		<-p.done
 		return true
 	}

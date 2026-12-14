@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/evictedcucumber/packwiz/cmdshared"
 	"github.com/spf13/viper"
@@ -56,25 +57,17 @@ With --dev, export a .mrpack with every mod on both the client and the server, w
 			ui.Error.Println(err)
 			os.Exit(1)
 		}
-		err = index.Refresh()
-		if err != nil {
-			ui.Error.Println(err)
-			return
-		}
-		err = index.Write()
-		if err != nil {
-			ui.Error.Println(err)
-			return
-		}
-		err = pack.UpdateIndexHash()
-		if err != nil {
-			ui.Error.Println(err)
-			return
-		}
-		err = pack.Write()
-		if err != nil {
-			ui.Error.Println(err)
-			return
+		// Nothing is exported from an index that couldn't be brought up to date
+		for _, step := range []func() error{
+			func() error { return index.Refresh() },
+			func() error { return index.Write() },
+			func() error { return pack.UpdateIndexHash() },
+			func() error { return pack.Write() },
+		} {
+			if err := step(); err != nil {
+				ui.Error.Println(err)
+				os.Exit(1)
+			}
 		}
 
 		ui.Muted.Println("Reading external files...")
@@ -124,6 +117,8 @@ var whitelistedHosts = []string{
 	"gitlab.com",
 }
 
+// canBeIncludedDirectly reports whether the pack can leave a mod for the launcher to download from its URL, rather than
+// storing it in the pack itself. With restrictDomains that is only so for an https URL on one of whitelistedHosts.
 func canBeIncludedDirectly(mod *core.Mod, restrictDomains bool) bool {
 	if mod.Download.Mode == core.ModeURL || mod.Download.Mode == "" {
 		if !restrictDomains {
@@ -131,10 +126,8 @@ func canBeIncludedDirectly(mod *core.Mod, restrictDomains bool) bool {
 		}
 
 		modUrl, err := url.Parse(mod.Download.URL)
-		if err == nil {
-			if slices.Contains(whitelistedHosts, modUrl.Host) {
-				return true
-			}
+		if err == nil && modUrl.Scheme == "https" && modUrl.Port() == "" {
+			return slices.Contains(whitelistedHosts, strings.ToLower(modUrl.Hostname()))
 		}
 	}
 	return false
@@ -142,7 +135,7 @@ func canBeIncludedDirectly(mod *core.Mod, restrictDomains bool) bool {
 
 func init() {
 	modrinthCmd.AddCommand(exportCmd)
-	exportCmd.Flags().Bool("restrictDomains", true, "Restricts domains to those allowed by modrinth.com")
+	exportCmd.Flags().Bool("restrictDomains", true, "Only leave a mod for the launcher to download if its URL is https on a domain Modrinth allows ("+strings.Join(whitelistedHosts, ", ")+"); store the others in the pack itself")
 	exportCmd.Flags().StringP("output", "o", "", "The file to export the modpack to")
 	exportCmd.Flags().Bool("server", false, "Export the server pack, a zip with the server's mods and the files in "+core.ServerConfigDir+"/, instead of a .mrpack")
 	_ = viper.BindPFlag("modrinth.export.restrictDomains", exportCmd.Flags().Lookup("restrictDomains"))

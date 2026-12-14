@@ -150,3 +150,11 @@ func TestBundledFileWithoutASizeIsZero(t *testing.T) {
 		t.Errorf("bundledFile() = %+v, want no size and the path in the zip", got)
 	}
 }
+
+func TestBreakdownShowsNothingThatCouldMoveTheCursorOrColourTheTerminal(t *testing.T) {
+	cmdtest.SetColor(t, ui.Never)
+	got := breakdown([]exportedFile{{name: "evil\x1b[31m\nname", path: "mods/\x1b]0;title\x07evil.jar", size: 1}})
+	if strings.ContainsAny(got, "\x1b\x07") {
+		t.Errorf("breakdown() = %q, want no control characters", got)
+	}
+}
