@@ -30,11 +30,7 @@ func isWhitespaceCharacter(b byte) bool {
 }
 
 func (m *Murmur2CF) Sum(b []byte) []byte {
-	if b == nil {
-		b = make([]byte, 4)
-	}
-	binary.BigEndian.PutUint32(b, murmur.MurmurHash2(m.buf, 1))
-	return b
+	return binary.BigEndian.AppendUint32(b, murmur.MurmurHash2(m.buf, 1))
 }
 
 func (m *Murmur2CF) Reset() {
